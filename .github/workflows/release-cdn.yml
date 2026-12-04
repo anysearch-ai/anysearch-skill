@@ -1,0 +1,165 @@
+name: Release to CDN
+
+# Publishes the skill zip and latest.json to the AWS S3 origin behind
+# cdn.anysearch.com.
+#
+# Security model:
+# - Only runs when a GitHub Release is published (no pull_request / no fork code).
+# - Runs in the `cdn-production` Environment. Configure required reviewers and
+#   restrict deployment branches/tags to v* in the repository settings.
+# - Credentials are Environment secrets, never repository variables. Prefer the
+#   AWS OIDC role (AWS_OIDC=true); the static-key path is only a fallback.
+# - Pin third-party actions to full commit SHAs for a stricter supply chain.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish (e.g. v4.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cdn-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    environment:
+      name: cdn-production
+      url: https://cdn.anysearch.com/anysearch-skill/latest.json
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install release dependencies
+        run: pip install -r requirements-release.txt
+
+      - name: Verify the release tag matches SKILL.md
+        run: |
+          version=$(python - <<'PY'
+          import re
+          content = open("SKILL.md", encoding="utf-8-sig").read()
+          print(re.search(r"^version:\s*([^\s#]+)", content.split("---", 2)[1], re.M).group(1))
+          PY
+          )
+          test "v$version" = "$RELEASE_TAG"
+
+      - name: Verify generated files
+        run: python scripts/generate.py --check
+
+      - name: Build release artifacts
+        env:
+          CDN_PUBLIC_BASE_URL: ${{ vars.CDN_PUBLIC_BASE_URL }}
+          CDN_MIN_SUPPORTED: ${{ vars.CDN_MIN_SUPPORTED }}
+        run: |
+          args=(--out dist)
+          if [ -n "$CDN_PUBLIC_BASE_URL" ]; then args+=(--base-url "$CDN_PUBLIC_BASE_URL"); fi
+          if [ -n "$CDN_MIN_SUPPORTED" ]; then args+=(--min-supported "$CDN_MIN_SUPPORTED"); fi
+          python scripts/build_release.py "${args[@]}"
+
+      - name: Show planned uploads
+        run: python scripts/publish_cdn.py --dist dist --dry-run
+
+      - name: Validate publish credentials
+        env:
+          AWS_OIDC: ${{ vars.AWS_OIDC }}
+          AWS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_ROLE: ${{ secrets.AWS_PUBLISH_ROLE_ARN }}
+        run: |
+          if [ "$AWS_OIDC" = "true" ] && [ -z "$AWS_ROLE" ]; then
+            echo "::error::AWS_OIDC=true requires the AWS_PUBLISH_ROLE_ARN secret"
+            exit 1
+          fi
+          if [ "$AWS_OIDC" != "true" ] && [ -z "$AWS_KEY" ]; then
+            echo "::error::Set AWS_OIDC=true with AWS_PUBLISH_ROLE_ARN, or configure AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY"
+            exit 1
+          fi
+
+      - name: Configure AWS credentials (OIDC)
+        if: ${{ vars.AWS_OIDC == 'true' }}
+        # Pin this third-party action to a full commit SHA in a hardened setup.
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_S3_REGION }}
+
+      - name: Publish to S3 (AWS OIDC)
+        if: ${{ vars.AWS_OIDC == 'true' }}
+        env:
+          CDN_PUBLIC_BASE_URL: ${{ vars.CDN_PUBLIC_BASE_URL }}
+          CDN_OBJECT_PREFIX: ${{ vars.CDN_OBJECT_PREFIX }}
+          AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+          AWS_S3_REGION: ${{ vars.AWS_S3_REGION }}
+          AWS_S3_ENDPOINT: ${{ vars.AWS_S3_ENDPOINT }}
+        run: python scripts/publish_cdn.py --dist dist
+
+      - name: Publish to S3 (static AWS key)
+        if: ${{ vars.AWS_OIDC != 'true' }}
+        env:
+          CDN_PUBLIC_BASE_URL: ${{ vars.CDN_PUBLIC_BASE_URL }}
+          CDN_OBJECT_PREFIX: ${{ vars.CDN_OBJECT_PREFIX }}
+          AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+          AWS_S3_REGION: ${{ vars.AWS_S3_REGION }}
+          AWS_S3_ENDPOINT: ${{ vars.AWS_S3_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: python scripts/publish_cdn.py --dist dist
+
+      - name: Verify the CDN manifest and zip
+        env:
+          CDN_PUBLIC_BASE_URL: ${{ vars.CDN_PUBLIC_BASE_URL }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import time
+          import urllib.request
+
+          manifest = json.load(open("dist/latest.json", encoding="utf-8"))
+          version = manifest["version"]
+          digest = manifest["sha256"]
+          zip_name = f"anysearch-skill-{version}.zip"
+          base = (os.environ.get("CDN_PUBLIC_BASE_URL") or "https://cdn.anysearch.com/anysearch-skill").rstrip("/")
+          for attempt in range(6):
+              try:
+                  url = f"{base}/latest.json?ts={int(time.time())}"
+                  with urllib.request.urlopen(url, timeout=15) as response:
+                      body = json.load(response)
+                  if body["version"] != version:
+                      raise ValueError(f"manifest version {body['version']} != {version}")
+                  if body.get("archive_url") != f"{base}/{zip_name}":
+                      raise ValueError(f"archive_url {body.get('archive_url')} does not point at {base}")
+                  with urllib.request.urlopen(f"{base}/{zip_name}", timeout=30) as response:
+                      data = response.read()
+                  if hashlib.sha256(data).hexdigest() != digest:
+                      raise ValueError("zip checksum mismatch")
+                  print(f"CDN OK: {base} v{version}")
+                  break
+              except Exception as error:
+                  print(f"retry {attempt + 1}/6: {error}")
+              time.sleep(10)
+          else:
+              raise SystemExit(f"CDN did not converge: {base}")
+          PY

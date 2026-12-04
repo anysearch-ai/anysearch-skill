@@ -127,10 +127,11 @@ _parse_sub_domain_params() {
 }
 
 # BEGIN GENERATED:CONSTANTS
-CLIENT_HEADER="skill/3.1.1"
+CLIENT_HEADER="skill/4.0.0"
 API_BASE_URL="${ANYSEARCH_API_BASE_URL:-https://api.anysearch.com}"
 API_BASE_URL="${API_BASE_URL%/}"
-AVAILABLE_DOMAINS=("general" "resource" "social_media" "finance" "academic" "legal" "health" "business" "security" "ip" "code" "energy" "environment" "agriculture" "travel" "film" "gaming")
+SKILL_MANIFEST_URL="https://cdn.anysearch.com/anysearch-skill/latest.json"
+AVAILABLE_DOMAINS=("general" "resource" "code" "finance" "academic" "legal" "health" "business" "cybersecurity" "ip" "energy" "environment" "agriculture" "travel" "film" "gaming")
 # END GENERATED:CONSTANTS
 
 _curl_rest() {
@@ -158,10 +159,23 @@ _split_response() {
   HTTP_BODY="${response%$'\n'*}"
 }
 
+_outdated_client_message() {
+  local body="$1"
+  local http_code="$2"
+  local min_version installed
+  min_version=$(printf '%s' "$body" | jq -r '.data.min_client_version // empty' 2>/dev/null | tr -d '\r')
+  installed=$(_read_skill_version "$SKILL_DIR/SKILL.md")
+  [[ -n "$installed" ]] || installed="${CLIENT_HEADER#*/}"
+  if [[ "$http_code" == "426" ]] || { [[ -n "$min_version" ]] && (( $(_update_compare "$installed" "${min_version#[vV]}") < 0 )); }; then
+    printf 'The installed AnySearch skill (v%s) is no longer supported by the server. Update it: %s' \
+      "$installed" "$(_update_hint)"
+  fi
+}
+
 _print_api_error() {
   local body="$1"
   local http_code="$2"
-  local message request_id detail data
+  local message request_id detail data hint
   message=$(printf '%s' "$body" | jq -r --arg status "$http_code" '.message // ("HTTP " + $status)' 2>/dev/null)
   request_id=$(printf '%s' "$body" | jq -r '.request_id // empty' 2>/dev/null)
   detail=""
@@ -169,6 +183,8 @@ _print_api_error() {
   echo "API Error: $message$detail" >&2
   data=$(printf '%s' "$body" | jq -c '.data // empty' 2>/dev/null)
   [[ -n "$data" && "$data" != "{}" && "$data" != "null" ]] && echo "Response data: $data" >&2
+  hint=$(_outdated_client_message "$body" "$http_code")
+  [[ -n "$hint" ]] && echo "$hint" >&2
 }
 
 _call_rest() {
@@ -202,6 +218,7 @@ _format_search_response() {
       ($r | to_entries | map(
         "### \(.key + 1). \(.value.title // "(Untitled)")\n" +
         (if .value.url then "- **URL**: \(.value.url)\n" else "" end) +
+        (if ((.value.published_at // "") != "") then "- **Published**: \(.value.published_at)\n" else "" end) +
         (if (.value.content // .value.snippet) then "- \(.value.content // .value.snippet)\n" else "" end)
       ) | join("\n"))
     end'
@@ -543,7 +560,7 @@ _cmd_batch_search() {
 
   local output="" separator=""
   for ((index=0; index<count; index++)); do
-    local response http_code body query rendered request_id detail message
+    local response http_code body query rendered request_id detail message hint
     response=$(<"$tmp_dir/$index")
     http_code="${response##*$'\n'}"
     body="${response%$'\n'*}"
@@ -565,11 +582,574 @@ _cmd_batch_search() {
       request_id=$(printf '%s' "$body" | jq -r '.request_id // empty' 2>/dev/null)
       detail=""; [[ -n "$request_id" ]] && detail=" (request_id: $request_id)"
       output+="Search failed: $message$detail"
+      hint=$(_outdated_client_message "$body" "$http_code")
+      [[ -n "$hint" ]] && output+=$'\n'$hint
     fi
     separator=$'\n\n---\n\n'
   done
   rm -rf -- "$tmp_dir"
   printf '%s\n' "$output"
+}
+
+# --- Self-update ---------------------------------------------------------
+# Contract shared by all four CLIs (see docs/self-update.md):
+#   update --check          read-only; exit 5 when a newer release exists
+#   update                  verify and install the latest release
+#   update --version X.Y.Z  install a pinned tag
+#   update --force          reinstall even when already current
+# Local state that must survive an update: .env, runtime.conf.
+
+SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+UPDATE_DEFAULT_REPO="anysearch-ai/anysearch-skill"
+UPDATE_BACKUP_DIR=".update-backup"
+UPDATE_EXIT_AVAILABLE=5
+
+_read_skill_version() {
+  local path="${1:-$SKILL_DIR/SKILL.md}"
+  [[ -f "$path" ]] || return 1
+  awk '
+    BEGIN { fences = 0 }
+    /^---[[:space:]]*$/ { fences++; if (fences == 2) exit; next }
+    fences == 1 && /^version:[[:space:]]*/ {
+      sub(/^version:[[:space:]]*/, "")
+      sub(/[[:space:]]*#.*$/, "")
+      gsub(/[[:space:]]+$/, "")
+      print
+      exit
+    }
+  ' "$path"
+}
+
+_update_normalize_version() {
+  local value
+  value="$(_trim "${1:-}")"
+  value="${value#v}"
+  value="${value#V}"
+  [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || return 1
+  printf '%s' "$value"
+}
+
+_update_compare() {
+  awk -v a="$1" -v b="$2" '
+    function core(v) { sub(/[-+].*$/, "", v); return v }
+    BEGIN {
+      na = split(core(a), A, ".")
+      nb = split(core(b), B, ".")
+      for (i = 1; i <= 3; i++) {
+        av = (i <= na) ? A[i] + 0 : 0
+        bv = (i <= nb) ? B[i] + 0 : 0
+        if (av > bv) { print 1; exit }
+        if (av < bv) { print -1; exit }
+      }
+      ap = a; sub(/\+.*$/, "", ap)
+      bp = b; sub(/\+.*$/, "", bp)
+      pa = (ap ~ /-/) ? 1 : 0
+      pb = (bp ~ /-/) ? 1 : 0
+      if (pa == pb) { print 0; exit }
+      print (pa ? -1 : 1)
+    }
+  '
+}
+
+_update_hint() {
+  printf 'bash "%s" update' "$SCRIPT_DIR/anysearch_cli.sh"
+}
+
+_update_require_url() {
+  local url="$1"
+  [[ "$url" == https://* ]] && return 0
+  if [[ "$url" == http://* ]] && { [[ "${ANYSEARCH_SKILL_UPDATE_INSECURE:-}" == "1" ]] || [[ "$url" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:|/) ]]; }; then
+    return 0
+  fi
+  echo "Update failed: Refusing non-HTTPS download URL: $url" >&2
+  return 1
+}
+
+_update_sha256() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    echo "Update failed: no sha256sum or shasum available" >&2
+    return 1
+  fi
+}
+
+_update_is_protected() {
+  case "$1" in
+    .env|runtime.conf) return 0 ;;
+    .git/*|.update-backup/*|.idea/*) return 0 ;;
+    __pycache__/*|*/__pycache__/*) return 0 ;;
+  esac
+  return 1
+}
+
+_update_fetch_manifest() {
+  local url="$1"
+  local timeout="${2:-10}"
+  local body
+  _update_require_url "$url" || return 1
+  body=$(curl -fsSL --max-time "$timeout" "$url") || {
+    echo "Update failed: could not fetch the release manifest" >&2
+    return 1
+  }
+  UPDATE_MANIFEST_VERSION=$(printf '%s' "$body" | jq -r '.version // empty' | tr -d '\r')
+  UPDATE_MANIFEST_ARCHIVE=$(printf '%s' "$body" | jq -r '.archive_url // empty' | tr -d '\r')
+  UPDATE_MANIFEST_SHA256=$(printf '%s' "$body" | jq -r '.sha256 // empty' | tr -d '\r')
+  UPDATE_MANIFEST_MIN=$(printf '%s' "$body" | jq -r '.min_supported // empty' | tr -d '\r')
+  UPDATE_MANIFEST_RELEASE_URL=$(printf '%s' "$body" | jq -r '.release_url // empty' | tr -d '\r')
+  [[ -n "$UPDATE_MANIFEST_VERSION" ]] || {
+    echo "Update failed: release manifest has no version" >&2
+    return 1
+  }
+  _update_normalize_version "$UPDATE_MANIFEST_VERSION" >/dev/null || {
+    echo "Update failed: release manifest has an invalid version: $UPDATE_MANIFEST_VERSION" >&2
+    return 1
+  }
+  return 0
+}
+
+_update_resolve_release() {
+  local target="$1"
+  local repo="${ANYSEARCH_SKILL_REPO:-}"
+  local override="${ANYSEARCH_SKILL_RELEASE_URL:-}"
+  local manifest_url="${override:-$SKILL_MANIFEST_URL}"
+  local manifest_required=0
+  local archive_url sha256 min_supported release_url version location
+  [[ -n "$repo" ]] || repo="$UPDATE_DEFAULT_REPO"
+  [[ -n "$override" ]] && manifest_required=1
+
+  UPDATE_MANIFEST_VERSION=""
+  UPDATE_MANIFEST_ARCHIVE=""
+  UPDATE_MANIFEST_SHA256=""
+  UPDATE_MANIFEST_MIN=""
+  UPDATE_MANIFEST_RELEASE_URL=""
+  if [[ -n "$manifest_url" ]]; then
+    if (( manifest_required )); then
+      _update_fetch_manifest "$manifest_url" 10 || return 1
+    elif ! _update_fetch_manifest "$manifest_url" 2>/dev/null; then
+      # CDN unavailable: fall back to the GitHub release channel.
+      UPDATE_MANIFEST_VERSION=""
+      UPDATE_MANIFEST_ARCHIVE=""
+      UPDATE_MANIFEST_SHA256=""
+      UPDATE_MANIFEST_MIN=""
+      UPDATE_MANIFEST_RELEASE_URL=""
+    fi
+  fi
+
+  archive_url="$UPDATE_MANIFEST_ARCHIVE"
+  sha256="$UPDATE_MANIFEST_SHA256"
+  min_supported="$UPDATE_MANIFEST_MIN"
+  release_url="$UPDATE_MANIFEST_RELEASE_URL"
+
+  if [[ -n "$target" ]]; then
+    version=$(_update_normalize_version "$target") || {
+      echo "Update failed: invalid version: $target" >&2
+      return 1
+    }
+    if [[ "${UPDATE_MANIFEST_VERSION#[vV]}" != "$version" ]]; then
+      archive_url=""
+      sha256=""
+      release_url=""
+    fi
+  elif [[ -n "$UPDATE_MANIFEST_VERSION" ]]; then
+    version=$(_update_normalize_version "$UPDATE_MANIFEST_VERSION") || {
+      echo "Update failed: invalid manifest version: $UPDATE_MANIFEST_VERSION" >&2
+      return 1
+    }
+  else
+    location=$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time 10 "https://github.com/$repo/releases/latest") || {
+      echo "Update failed: could not query the latest release" >&2
+      return 1
+    }
+    if [[ "$location" =~ /tag/v?([^/?#]+)/?$ ]]; then
+      version=$(_update_normalize_version "${BASH_REMATCH[1]}") || {
+        echo "Update failed: invalid latest release tag: ${BASH_REMATCH[1]}" >&2
+        return 1
+      }
+    else
+      echo "Update failed: could not resolve the latest release tag from $location" >&2
+      return 1
+    fi
+  fi
+
+  [[ -n "$archive_url" ]] || archive_url="https://github.com/$repo/archive/refs/tags/v$version.zip"
+  [[ -n "$release_url" ]] || release_url="https://github.com/$repo/releases/tag/v$version"
+  RELEASE_VERSION="$version"
+  RELEASE_ARCHIVE="$archive_url"
+  RELEASE_SHA256=$(printf '%s' "$sha256" | tr 'A-F' 'a-f')
+  RELEASE_MIN="${min_supported#[vV]}"
+  RELEASE_RELEASE_URL="$release_url"
+  return 0
+}
+
+_update_verify_checksums() {
+  local root="$1"
+  local sums="$root/SHA256SUMS.txt"
+  local line expected relative target actual verified=0
+  [[ -f "$sums" ]] || {
+    echo "Update failed: release archive does not contain SHA256SUMS.txt" >&2
+    return 1
+  }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^([0-9a-fA-F]{64})[[:space:]]+\*?(.+)$ ]] || continue
+    expected=$(printf '%s' "${BASH_REMATCH[1]}" | tr 'A-F' 'a-f')
+    relative="${BASH_REMATCH[2]}"
+    target="$root/$relative"
+    [[ -f "$target" ]] || {
+      echo "Update failed: release archive is missing $relative" >&2
+      return 1
+    }
+    actual=$(_update_sha256 "$target") || return 1
+    [[ "$actual" == "$expected" ]] || {
+      echo "Update failed: checksum mismatch for $relative" >&2
+      return 1
+    }
+    verified=$((verified + 1))
+  done < "$sums"
+  (( verified > 0 )) || {
+    echo "Update failed: SHA256SUMS.txt contains no verifiable entries" >&2
+    return 1
+  }
+  return 0
+}
+
+_update_extract_zip() {
+  local archive="$1"
+  local destination="$2"
+  mkdir -p -- "$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    if unzip -q "$archive" -d "$destination"; then
+      return 0
+    fi
+    rm -rf -- "$destination"
+    mkdir -p -- "$destination"
+  fi
+  if command -v tar >/dev/null 2>&1; then
+    if tar -xf "$archive" -C "$destination" 2>/dev/null; then
+      return 0
+    fi
+    rm -rf -- "$destination"
+    mkdir -p -- "$destination"
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -m zipfile -e "$archive" "$destination" && return 0
+  elif command -v python >/dev/null 2>&1; then
+    python -m zipfile -e "$archive" "$destination" && return 0
+  fi
+  echo "Update failed: could not extract the release archive (need unzip, tar, or python)" >&2
+  return 1
+}
+
+_update_find_root() {
+  local extracted="$1"
+  local candidate
+  if [[ -f "$extracted/SKILL.md" ]]; then
+    RELEASE_ROOT="$extracted"
+    return 0
+  fi
+  for candidate in "$extracted"/*/SKILL.md; do
+    if [[ -f "$candidate" ]]; then
+      RELEASE_ROOT="${candidate%/SKILL.md}"
+      return 0
+    fi
+  done
+  echo "Update failed: release archive does not contain SKILL.md" >&2
+  return 1
+}
+
+_update_release_file_list() {
+  local root="$1"
+  local output="$2"
+  local relative
+  ( cd "$root" && find . -type f -print ) | sed 's|^\./||' | while IFS= read -r relative; do
+    _update_is_protected "$relative" || printf '%s\n' "$relative"
+  done > "$output"
+}
+
+_update_prune_backups() {
+  local backup_root="$1"
+  local count=0
+  local directory
+  [[ -d "$backup_root" ]] || return 0
+  while IFS= read -r directory; do
+    count=$((count + 1))
+    if (( count > 2 )); then
+      rm -rf -- "$directory"
+    fi
+  done < <(ls -1dt "$backup_root"/* 2>/dev/null)
+}
+
+_update_download() {
+  local url="$1"
+  local destination="$2"
+  local actual
+  _update_require_url "$url" || return 1
+  curl -fsSL --max-time 120 -o "$destination" "$url" || {
+    echo "Update failed: download failed" >&2
+    return 1
+  }
+  if [[ -n "$RELEASE_SHA256" ]]; then
+    actual=$(_update_sha256 "$destination") || return 1
+    [[ "$actual" == "$RELEASE_SHA256" ]] || {
+      echo "Update failed: downloaded archive checksum does not match the release manifest" >&2
+      return 1
+    }
+  fi
+  return 0
+}
+
+_move_with_retry() {
+  local source="$1"
+  local destination="$2"
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if mv -f -- "$source" "$destination" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  mv -f -- "$source" "$destination"
+}
+
+_update_install() {
+  local source_root="$1"
+  local installed="$2"
+  local latest="$3"
+  local list="$4"
+  local stamp backup_root relative source destination temporary install_failed=0
+  local existed_list="$list.existed"
+
+  stamp="$(date +%Y%m%d%H%M%S)-$$"
+  backup_root="$SKILL_DIR/$UPDATE_BACKUP_DIR/$installed-to-$latest-$stamp"
+  : > "$existed_list"
+
+  while IFS= read -r relative; do
+    destination="$SKILL_DIR/$relative"
+    if [[ -f "$destination" ]]; then
+      printf '%s\n' "$relative" >> "$existed_list"
+      mkdir -p -- "$(dirname -- "$backup_root/$relative")"
+      cp -p -- "$destination" "$backup_root/$relative" || {
+        echo "Update failed: could not create a backup" >&2
+        return 1
+      }
+    fi
+  done < "$list"
+
+  while IFS= read -r relative; do
+    source="$source_root/$relative"
+    destination="$SKILL_DIR/$relative"
+    mkdir -p -- "$(dirname -- "$destination")"
+    temporary="$destination.update-tmp"
+    if ! cp -p -- "$source" "$temporary" || ! _move_with_retry "$temporary" "$destination"; then
+      echo "Update failed: could not write $relative" >&2
+      install_failed=1
+      break
+    fi
+  done < "$list"
+
+  if (( install_failed == 0 )); then
+    _update_verify_checksums "$SKILL_DIR" || install_failed=1
+  fi
+
+  if (( install_failed )); then
+    while IFS= read -r relative; do
+      if [[ -f "$backup_root/$relative" ]]; then
+        cp -p -- "$backup_root/$relative" "$SKILL_DIR/$relative"
+      fi
+    done < "$existed_list"
+    while IFS= read -r relative; do
+      if ! grep -Fxq "$relative" "$existed_list"; then
+        rm -f -- "$SKILL_DIR/$relative"
+      fi
+      rm -f -- "$SKILL_DIR/$relative.update-tmp"
+    done < "$list"
+    return 1
+  fi
+
+  rm -f -- "$existed_list"
+  _update_prune_backups "$SKILL_DIR/$UPDATE_BACKUP_DIR"
+  UPDATE_BACKUP_PATH="$backup_root"
+  return 0
+}
+
+_update_fail() {
+  local message="$1"
+  local as_json="$2"
+  if (( as_json )); then
+    jq -n --arg error "$message" '{ok:false,command:"update",error:$error}'
+  else
+    echo "Update failed: $message" >&2
+  fi
+  return 1
+}
+
+_cmd_update() {
+  local check_only=0
+  local as_json=0
+  local force=0
+  local target=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --check) check_only=1; shift ;;
+      --json) as_json=1; shift ;;
+      --force) force=1; shift ;;
+      --version)
+        _need_val "$@"
+        target="$2"
+        shift 2
+        ;;
+      --help|-h)
+        printf '%s\n' \
+          "Usage: bash scripts/anysearch_cli.sh update [--check] [--json] [--version X.Y.Z] [--force]" \
+          "Exit codes: 0 = up to date/updated, 5 = update available (--check), 1 = error."
+        return 0
+        ;;
+      *)
+        echo "Unknown flag: $1" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  local installed comparison update_available=0 required=0 latest
+  installed=$(_read_skill_version "$SKILL_DIR/SKILL.md")
+  [[ -n "$installed" ]] || installed="${CLIENT_HEADER#*/}"
+
+  _update_resolve_release "$target" || {
+    if (( as_json )); then
+      jq -n --arg error "could not resolve the latest release" '{ok:false,command:"update",error:$error}'
+    fi
+    exit 1
+  }
+  latest="$RELEASE_VERSION"
+  comparison=$(_update_compare "$installed" "$latest")
+  (( comparison < 0 )) && update_available=1
+  if [[ -n "$RELEASE_MIN" ]] && (( $(_update_compare "$installed" "$RELEASE_MIN") < 0 )); then
+    required=1
+  fi
+
+  if (( check_only )); then
+    if (( as_json )); then
+      jq -n \
+        --arg installed "$installed" \
+        --arg latest "$latest" \
+        --arg release_url "$RELEASE_RELEASE_URL" \
+        --argjson available "$update_available" \
+        --argjson required "$required" \
+        '{ok:true,command:"update",installed:$installed,latest:$latest,update_available:($available==1),required:($required==1),release_url:$release_url}'
+    else
+      local status="up to date"
+      local required_text="no"
+      if (( required )); then
+        status="update required"
+        required_text="yes"
+      elif (( update_available )); then
+        status="update available"
+      fi
+      printf '## AnySearch Skill Update\n\n- Installed: v%s\n- Latest: v%s\n- Status: %s\n- Required: %s\n' \
+        "$installed" "$latest" "$status" "$required_text"
+      if (( required )) && [[ -n "$RELEASE_MIN" ]]; then
+        printf -- '- Server minimum: v%s\n' "$RELEASE_MIN"
+      fi
+      if (( update_available || required )); then
+        printf "\nRun the skill's update command to install the latest release.\n"
+      fi
+    fi
+    if (( update_available || required )); then
+      return "$UPDATE_EXIT_AVAILABLE"
+    fi
+    return 0
+  fi
+
+  if (( update_available == 0 )) && (( required == 0 )) && (( force == 0 )) && [[ -z "$target" ]]; then
+    if (( as_json )); then
+      jq -n --arg installed "$installed" --arg latest "$latest" --arg release_url "$RELEASE_RELEASE_URL" \
+        '{ok:true,command:"update",installed:$installed,latest:$latest,updated:false,up_to_date:true,release_url:$release_url}'
+    else
+      printf 'AnySearch skill is already up to date (v%s).\n' "$installed"
+    fi
+    return 0
+  fi
+
+  if (( comparison > 0 )) && [[ -z "$target" ]] && (( force == 0 )); then
+    _update_fail "Refusing to downgrade from v$installed to v$latest; pass --version or --force to override" "$as_json"
+    return 1
+  fi
+
+  local workdir archive extracted list root packaged backup
+  workdir=$(mktemp -d "${TMPDIR:-/tmp}/anysearch-update.XXXXXX") || {
+    _update_fail "could not create a temporary directory" "$as_json"
+    return 1
+  }
+  archive="$workdir/release.zip"
+  extracted="$workdir/release"
+  list="$workdir/files.txt"
+
+  if ! _update_download "$RELEASE_ARCHIVE" "$archive"; then
+    if (( as_json )); then
+      jq -n --arg error "download failed" '{ok:false,command:"update",error:$error}'
+    fi
+    rm -rf -- "$workdir"
+    return 1
+  fi
+  if ! _update_extract_zip "$archive" "$extracted"; then
+    if (( as_json )); then
+      jq -n --arg error "could not extract the release archive" '{ok:false,command:"update",error:$error}'
+    fi
+    rm -rf -- "$workdir"
+    return 1
+  fi
+  if ! _update_find_root "$extracted"; then
+    if (( as_json )); then
+      jq -n --arg error "release archive is invalid" '{ok:false,command:"update",error:$error}'
+    fi
+    rm -rf -- "$workdir"
+    return 1
+  fi
+  root="$RELEASE_ROOT"
+  packaged=$(_update_normalize_version "$(_read_skill_version "$root/SKILL.md")")
+  if [[ -z "$packaged" || "$packaged" != "$latest" ]]; then
+    _update_fail "release archive version does not match v$latest" "$as_json"
+    rm -rf -- "$workdir"
+    return 1
+  fi
+  if ! _update_verify_checksums "$root"; then
+    if (( as_json )); then
+      jq -n --arg error "release archive checksum verification failed" '{ok:false,command:"update",error:$error}'
+    fi
+    rm -rf -- "$workdir"
+    return 1
+  fi
+
+  _update_release_file_list "$root" "$list"
+  if [[ ! -s "$list" ]]; then
+    _update_fail "release archive contains no installable files" "$as_json"
+    rm -rf -- "$workdir"
+    return 1
+  fi
+  if ! _update_install "$root" "$installed" "$latest" "$list"; then
+    rm -rf -- "$workdir"
+    return 1
+  fi
+  backup="$UPDATE_BACKUP_PATH"
+  rm -rf -- "$workdir"
+
+  if (( as_json )); then
+    jq -n \
+      --arg installed "$installed" \
+      --arg latest "$latest" \
+      --arg backup "$backup" \
+      '{ok:true,command:"update",installed:$installed,latest:$latest,updated:true,from:$installed,to:$latest,backup:$backup,restart_required:true}'
+  else
+    printf '## AnySearch Skill Update\n\n- Installed: v%s\n- Updated to: v%s\n- Backup: %s\n\nThe skill was updated. Re-read SKILL.md (or run doc) before continuing.\n' \
+      "$installed" "$latest" "$backup"
+  fi
+  return 0
 }
 
 # BEGIN GENERATED:DOC_SPEC
@@ -600,6 +1180,7 @@ main() {
     get_sub_domains)   _cmd_get_sub_domains "$@" ;;
     extract)        _cmd_extract "$@" ;;
     batch_search)   _cmd_batch_search "$@" ;;
+    update)         _cmd_update "$@" ;;
     doc)            _cmd_doc ;;
     -h|--help|help) _usage ;;
     "")             _usage ;;

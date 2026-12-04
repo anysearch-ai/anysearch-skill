@@ -24,8 +24,9 @@ Calls: **get_sub_domains → search**
 ### finance.news
 ### finance.quote
 Real-time and historical price, volume and market-cap data ...
-  - type (required): stock / forex / crypto / commodity / index / etf
-  - symbol / cn_code / period ...
+  - type (required): asset type, constrained by market
+  - market (required): CN / US / HK / GLOBAL
+  - symbol / period / operation ...
 ### finance.screen
 ````
 
@@ -42,16 +43,15 @@ request_id: 890241efbe0145cba207ddd9551c3fbe
 | `finance.quote` | Quotes for stocks, forex, crypto, commodities, indices, and ETFs |
 | `finance.screen` | Screen stocks by industry and country |
 
-The actual key names for `sub_domain` and `params` follow the current response.
+The actual key names for `tag` and `params` follow the current response.
 
 **2. `search` (vertical) — get the AAPL quote by schema**
 
 ```json
 {
   "query": "AAPL stock quote",
-  "domain": "finance",
-  "sub_domain": "finance.quote",
-  "sub_domain_params": { "type": "stock", "symbol": "AAPL", "cn_code": "" },
+  "tag": "finance.quote",
+  "params": { "type": "stock", "market": "US", "symbol": "AAPL" },
   "max_results": 3
 }
 ```
@@ -89,7 +89,7 @@ Status and evidence: Windows 11 / Python 3.11.9 / main; the example was re-colle
 
   | Entity | Capability used | Request parameters | Fields obtained | Data time | Source URL | Unknowns |
   |---|---|---|---|---|---|---|
-  | AAPL (NASDAQ) | finance.quote | type=stock,symbol=AAPL,cn_code= | Price/Change/Volume/MarketCap, etc. | Only `search_time_ms=927ms`; no quote as-of → timeliness unverified | https://site.financialmodelingprep.com/?ref=quote-AAPL | Data cutoff time, currency, whether delayed; see the example YAML for `request_id` |
+  | AAPL (NASDAQ) | finance.quote | type=stock,market=US,symbol=AAPL | Price/Change/Volume/MarketCap, etc. | Only `search_time_ms=927ms`; no quote as-of → timeliness unverified | https://site.financialmodelingprep.com/?ref=quote-AAPL | Data cutoff time, currency, whether delayed; see the example YAML for `request_id` |
 
 - **Source distinction**: The raw data is an **external** data source (financialmodelingprep), not an official exchange feed; timeliness is governed by response fields (only `search_time_ms`, no quote as-of time).
 

@@ -7,7 +7,7 @@
 
 ```bash
 python scripts/anysearch_cli.py get_sub_domains --domain finance
-python scripts/anysearch_cli.py search "AAPL stock quote" --domain finance --sub_domain finance.quote --sdp type=stock,symbol=AAPL,cn_code= --max_results 3
+python scripts/anysearch_cli.py search "AAPL stock quote" --tag finance.quote --params type=stock,market=US,symbol=AAPL --max_results 3
 ```
 
 ## Response 1: Sub-domain Catalog (truncated)
@@ -21,8 +21,9 @@ python scripts/anysearch_cli.py search "AAPL stock quote" --domain finance --sub
 ### finance.news
 ### finance.quote
 Real-time and historical price, volume and market-cap data ...
-  - type (required): stock / forex / crypto / commodity / index / etf
-  - symbol / cn_code / period ...
+  - type (required): asset type, constrained by market
+  - market (required): CN / US / HK / GLOBAL
+  - symbol / period / operation ...
 ### finance.screen
 ```
 
@@ -44,5 +45,5 @@ Real-time and historical price, volume and market-cap data ...
 
 ## Notes
 
-- Call `get_sub_domains` before a vertical search; pass `type/symbol/cn_code` according to the schema, and pass empty values for unavailable fields.
+- Call `get_sub_domains` before a vertical search; pass the required params it returns, using empty values only when a field does not apply.
 - The same entity may return multiple exchange codes (AAPL / AAPL.L / AAPL.MX); distinguish them as needed.

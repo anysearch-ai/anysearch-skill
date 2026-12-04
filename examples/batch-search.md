@@ -7,7 +7,7 @@
 ## Request
 
 ```bash
-python scripts/anysearch_cli.py batch_search --queries '[{"query":"Model Context Protocol"},{"query":"AAPL stock price","domain":"finance","sub_domain":"finance.quote","sub_domain_params":"type=stock,symbol=AAPL,cn_code="},{"query":"react hooks","domain":"code","sub_domain":"code.nonexistent"}]'
+python scripts/anysearch_cli.py batch_search --queries '[{"query":"Model Context Protocol"},{"query":"AAPL stock price","tag":"finance.quote","params":"type=stock,market=US,symbol=AAPL"},{"query":"react hooks","tag":"code.nonexistent"}]'
 ```
 
 ## Response (truncated)
