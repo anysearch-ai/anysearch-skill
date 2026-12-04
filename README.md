@@ -37,18 +37,19 @@ The skill itself does not provide a separate server-side SLA, role permissions, 
 
 Below is the shortest path validated on a pinned version. Detailed manual steps, multi-runtime detection, and failure diagnosis are in "Detailed Runtime Detection & Troubleshooting" at the end of this file.
 
-1. Download and unzip a pinned version (replace `v3.1.1` with the latest tag).
+1. Download and unzip a pinned version from the official source (GitHub mirror below).
 2. Rename it and move it into your agent's skill directory.
 3. Pick an available runtime and run `doc` to complete the local self-test.
 4. Optional: run a real search to confirm connectivity (anonymous or with a key).
 
 ```bash
-# 1. Download and unzip a pinned version
-curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v3.1.1.zip
+# 1. Download and unzip a pinned version from the official source
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+# GitHub mirror: https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
 unzip anysearch-skill.zip
 
 # 2. Place it in the agent skill directory (OpenCode shown here)
-mv anysearch-skill-3.1.1 ~/.opencode/skills/anysearch
+mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
 
 # 3. Local self-test (use whichever runtime is available)
 python3 <skill_dir>/scripts/anysearch_cli.py doc
@@ -72,23 +73,26 @@ Official doc: https://www.anysearch.com/docs/skill-install/skill-download
 Or download and install manually (Linux/macOS/Git Bash):
 
 ```bash
-# This README recommends a pinned version (the official download doc uses the latest main.zip).
-# Replace v3.1.1 with the latest tag: https://github.com/anysearch-ai/anysearch-skill/releases
-curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v3.1.1.zip
-# or: wget -O anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v3.1.1.zip
+# This README recommends a pinned version from the official source.
+# Replace 4.0.0 with the latest release shown at:
+# https://cdn.anysearch.com/anysearch-skill/latest.json
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+# GitHub mirror:
+# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
+# or: wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
 # The official doc uses an unpinned latest package: .../archive/refs/heads/main.zip
 # (it unpacks to anysearch-skill-main)
 
-# Unzip — creates a directory named anysearch-skill-<ref>, e.g. anysearch-skill-3.1.1
+# Unzip — creates a directory named anysearch-skill-<ref>, e.g. anysearch-skill-4.0.0
 unzip anysearch-skill.zip
 
 # Move it to your agent's skill directory, renaming it to "anysearch".
 # Adjust the source directory name to match the ref you downloaded.
-# Claude Code:     mv anysearch-skill-3.1.1 ~/.claude/skills/anysearch
-# OpenCode:        mv anysearch-skill-3.1.1 ~/.opencode/skills/anysearch
-# Cursor/Windsurf: mv anysearch-skill-3.1.1 <project>/.skills/anysearch
-# Generic:         mv anysearch-skill-3.1.1 <your_agent_skill_dir>/anysearch
-# Shared agents:   mv anysearch-skill-3.1.1 ~/.agents/skills/anysearch
+# Claude Code:     mv anysearch-skill-4.0.0 ~/.claude/skills/anysearch
+# OpenCode:        mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
+# Cursor/Windsurf: mv anysearch-skill-4.0.0 <project>/.skills/anysearch
+# Generic:         mv anysearch-skill-4.0.0 <your_agent_skill_dir>/anysearch
+# Shared agents:   mv anysearch-skill-4.0.0 ~/.agents/skills/anysearch
 # OpenClaw:        openclaw skills install anysearch   # directory is ~/.openclaw/skills/anysearch
 ```
 
@@ -117,65 +121,7 @@ An API key is **optional but strongly recommended**. Without a key, you can stil
 
 ### Get an API Key
 
-There are two ways; choose one.
-
-#### Option 1: Create on the Website (Manual)
-
 Visit https://anysearch.com/console/api-keys to sign up and create a free API key.
-
-#### Option 2: CLI + Email Self-Registration (Recommended; the Agent Can Do It Automatically)
-
-The agent can register and obtain an API key in a **single call** — no verification code, no manual signup. Ask the user for a **real email address**; it becomes the account username.
-
-> **Endpoint consistency note:** `scripts/shared/doc_spec.md` only lists `/v1/search`, `/v1/sub-domains`, and `/v1/extract`; it does not list this registration endpoint. This section follows the actual API and README.md. The `api_base_url` in `scripts/shared/constants.json` is `https://api.anysearch.com`, consistent with the endpoint below.
-
-```bash
-curl -s -X POST "https://api.anysearch.com/v1/auth/email/register" \
-  -H "Content-Type: application/json" \
-  -d '{"email": "you@example.com"}'
-```
-
-Success response (`code: 0`) returns the account info and a plaintext API key **shown only once**:
-
-```json
-{
-  "code": 0,
-  "message": "success",
-  "data": {
-    "username": "you@example.com",
-    "email": "you@example.com",
-    "login_url": "https://www.anysearch.com/login",
-    "api_key": {
-      "id": "key_xxxxxxxx",
-      "key": "as_sk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-      "key_prefix": "as_sk_xxxxxx...",
-      "name": "default",
-      "rate_limit": 100,
-      "quota_limit": 0,
-      "expires_at": null,
-      "created_at": "2026-06-23T10:23:00Z"
-    }
-  }
-}
-```
-
-On success the agent MUST:
-
-1. Write `data.api_key.key` to `.env` as `ANYSEARCH_API_KEY=<key>` (the key is shown only once; it can be retrieved later from the console).
-2. Tell the user their username (= email) and the `login_url`.
-3. Never echo, print, or submit the key.
-
-Error handling (on error `code` is always `-1`; branch on the `message` string):
-
-| message                        | What to do                                                    |
-| ------------------------------ | ------------------------------------------------------------- |
-| `Invalid email address.`       | Ask the user to re-enter the email                            |
-| `email_already_registered`     | Email is taken — tell the user to sign in at `login_url`; do **not** retry |
-| contains `Rate limited`        | Read retry seconds from the message (e.g. `retry after 300 seconds`), wait, then retry |
-| starts with `Key creation failed.` | Account created but key creation failed; extract the email and URL from the message and tell the user to sign in and create a key manually |
-| `Internal server error.`       | Retry later, or fall back to anonymous                        |
-
-> The email must be real and able to receive mail. Registration and anonymous use are mutually exclusive; once the user picks one, do not switch mid-flow.
 
 ### How to Configure
 
@@ -233,6 +179,44 @@ python3 <skill_dir>/scripts/anysearch_cli.py search "hello world" --max_results 
 ```
 
 A successful JSON response confirms the API connection is working (anonymous or with a key). If the command fails or `python3` is not available, switch runtimes using the next section.
+
+## Updating the Skill
+
+The bundled CLI can update the skill in place. Updates come from the official CDN (`cdn.anysearch.com`, served by AWS S3/CloudFront) or the GitHub release as a fallback. They are verified against the release's `SHA256SUMS.txt` and installed file by file, so a corrupt or mismatched download is rejected. `.env` and `runtime.conf` are never overwritten, and replaced files are backed up under `.update-backup/` for rollback.
+
+```bash
+# 1. Check (read-only). Exit code 0 = current, 5 = update available, 1 = check failed
+python3 <skill_dir>/scripts/anysearch_cli.py update --check
+
+# 2. Install the latest release
+python3 <skill_dir>/scripts/anysearch_cli.py update
+
+# Machine-readable, pinned, or forced reinstall
+python3 <skill_dir>/scripts/anysearch_cli.py update --check --json
+python3 <skill_dir>/scripts/anysearch_cli.py update --version <X.Y.Z>
+python3 <skill_dir>/scripts/anysearch_cli.py update --force
+```
+
+All four runtimes support the same command:
+
+| Runtime | Update command |
+|---------|----------------|
+| Python | `python3 <skill_dir>/scripts/anysearch_cli.py update` |
+| Node.js | `node <skill_dir>/scripts/anysearch_cli.js update` |
+| PowerShell | `powershell -ExecutionPolicy Bypass -File <skill_dir>/scripts/anysearch_cli.ps1 update` |
+| Bash | `bash <skill_dir>/scripts/anysearch_cli.sh update` |
+
+Agents should run `update --check` once per session and call `update` when a newer release exists, or when the API reports that the installed client is too old (HTTP 426 / `min_client_version`). After updating, re-read `SKILL.md` or run `doc`; restart the agent session if the host loaded the skill at startup.
+
+**Git checkouts:** if the skill directory is a clone of this repository, `update` still works but leaves tracked files modified; prefer `git pull` for that install shape.
+
+**Requirements:** the updater uses only runtime built-ins (`requests` for Python), a zip extractor (`unzip`, `tar`, or PowerShell `Expand-Archive`), and HTTPS access to the CDN (or a mirror).
+
+**Mirrors / offline:** by default the updater reads `https://cdn.anysearch.com/anysearch-skill/latest.json` and falls back to GitHub `releases/latest` if the CDN is unreachable. `ANYSEARCH_SKILL_RELEASE_URL` overrides the manifest URL (strict, no fallback) for enterprise mirrors; `ANYSEARCH_SKILL_REPO` overrides the GitHub fallback `owner/repo`. `ANYSEARCH_SKILL_UPDATE_INSECURE=1` is for tests only and allows plain HTTP.
+
+**Old releases:** releases published before the `update` command existed must be reinstalled once from the zip above; every later update can use the CLI.
+
+Maintainers: see [`docs/self-update.md`](./docs/self-update.md) for the cross-runtime contract and test scope. Publishing is automated by `.github/workflows/release-cdn.yml`: `scripts/build_release.py` builds the deterministic zip + `latest.json`, and `scripts/publish_cdn.py` uploads to AWS S3 (AWS OIDC preferred, Environment secrets only).
 
 ## Task Cases
 
@@ -419,7 +403,7 @@ request_id: <request_id>
   "query": "AAPL stock quote",
   "domain": "finance",
   "sub_domain": "finance.quote",
-  "sub_domain_params": { "type": "stock", "symbol": "AAPL", "cn_code": "" },
+  "sub_domain_params": { "type": "stock", "market": "US", "symbol": "AAPL" },
   "max_results": 3
 }
 ```
@@ -1246,7 +1230,8 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 │   │   ├── bug-report.yml       # Bug report template
 │   │   └── feature-request.yml  # Feature request template
 │   └── workflows/
-│       └── ci.yml               # CI workflow
+│       ├── ci.yml               # CI workflow
+│       └── release-cdn.yml      # Release -> AWS S3 -> cdn.anysearch.com
 ├── LICENSE                      # Apache-2.0 license
 ├── NOTICE                       # Copyright and attribution notice
 ├── README.md                    # English README (this file)
@@ -1255,7 +1240,9 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 ├── SHA256SUMS.txt               # SHA-256 checksums for the four CLI scripts
 ├── SKILL.md                     # Skill definition for AI agents
 ├── requirements.txt             # Python CLI dependency (requests)
+├── requirements-release.txt     # CDN publishing dependency (boto3)
 ├── docs/
+│   ├── self-update.md           # Self-update contract for the four CLIs
 │   └── use-cases/               # Six task case pages
 │       ├── coding-research.md
 │       ├── vertical-search.md
@@ -1277,12 +1264,14 @@ anysearch/                       # renamed from anysearch-skill on install (see 
     ├── anysearch_cli.sh         # Bash CLI
     ├── generate.py              # Regenerates the shared blocks in the 4 CLIs
     ├── test_cli.py              # CLI tests
+    ├── build_release.py         # Builds the CDN zip + latest.json
+    ├── publish_cdn.py           # Uploads to AWS S3
     └── shared/                  # Single source of truth read by the CLIs
-        ├── constants.json       # Domain list + API base URL
+        ├── constants.json       # Domain list + API/CDN URLs
         └── doc_spec.md          # AI-facing interface spec (rendered by `doc`)
 ```
 
-> `.env` and `runtime.conf` are generated at install/runtime and are gitignored; they are not part of the repository.
+> `.env` and `runtime.conf` are generated at install/runtime and are gitignored; they are not part of the repository. Rollback copies created by `update` live in `.update-backup/`, and build output lives in `dist/`; both are gitignored as well.
 
 ## FAQ
 
@@ -1291,7 +1280,7 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 - **Does `extract` support PDF?** No. It supports only HTML/XHTML, plain text, JSON, and Markdown, with a 50,000-character body cap.
 - **Does one failed item in `batch_search` fail the whole batch?** No. An item failure does not block other items; keep results and failures per item.
 - **How do I troubleshoot installation failure?** See "Detailed Runtime Detection & Troubleshooting": confirm an available runtime, then self-test with `doc`.
-- **Which version should I download?** Use the latest formal Release tag; do not present unreleased fixes as a published version.
+- **Which version should I download?** Read the version from `https://cdn.anysearch.com/anysearch-skill/latest.json` (or the latest formal GitHub Release tag); do not present unreleased fixes as a published version.
 
 ## Related Official Repositories
 

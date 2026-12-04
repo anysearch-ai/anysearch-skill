@@ -2,12 +2,19 @@
 """AnySearch CLI - Unified search client for AnySearch API."""
 
 import argparse
+import hashlib
 import io
 import json
 import os
 import queue
+import re
+import shutil
 import sys
+import tempfile
 import threading
+import time
+import urllib.parse
+import zipfile
 import requests
 
 if sys.stdout.encoding != "utf-8":
@@ -46,12 +53,13 @@ _load_env()
 
 
 # BEGIN GENERATED:CONSTANTS
-CLIENT_HEADER = "skill/3.1.1"
+CLIENT_HEADER = "skill/4.0.0"
 API_BASE_URL = os.environ.get("ANYSEARCH_API_BASE_URL", "https://api.anysearch.com").rstrip("/")
+SKILL_MANIFEST_URL = "https://cdn.anysearch.com/anysearch-skill/latest.json"
 AVAILABLE_DOMAINS = [
-    "general", "resource", "social_media", "finance", "academic", "legal",
-    "health", "business", "security", "ip", "code", "energy",
-    "environment", "agriculture", "travel", "film", "gaming",
+    "general", "resource", "code", "finance", "academic", "legal",
+    "health", "business", "cybersecurity", "ip", "energy", "environment",
+    "agriculture", "travel", "film", "gaming",
 ]
 # END GENERATED:CONSTANTS
 
@@ -107,11 +115,27 @@ def _call_rest(method: str, path: str, api_key: str, *, payload=None, params=Non
     return body
 
 
+def _outdated_client_message(status, data):
+    min_version = ""
+    if isinstance(data, dict):
+        min_version = str(data.get("min_client_version") or "").strip().lstrip("vV")
+    installed = _read_skill_version(os.path.join(SKILL_DIR, "SKILL.md")) or CLIENT_HEADER.split("/", 1)[-1]
+    if status == 426 or (min_version and _compare_versions(installed, min_version) < 0):
+        return (
+            f"The installed AnySearch skill (v{installed}) is no longer supported by the server. "
+            f"Update it: {_update_hint()}"
+        )
+    return ""
+
+
 def _print_api_error(error: ApiError):
     detail = f" (request_id: {error.request_id})" if error.request_id else ""
     print(f"API Error: {error}{detail}", file=sys.stderr)
     if isinstance(error.data, dict) and error.data:
         print(f"Response data: {json.dumps(error.data, ensure_ascii=False)}", file=sys.stderr)
+    hint = _outdated_client_message(error.status, error.data)
+    if hint:
+        print(hint, file=sys.stderr)
 
 
 def _call_or_exit(method: str, path: str, api_key: str, *, payload=None, params=None) -> dict:
@@ -136,6 +160,9 @@ def _format_search_response(envelope: dict) -> str:
         lines.append(f"### {index}. {title}")
         if result.get("url"):
             lines.append(f"- **URL**: {result['url']}")
+        published_at = result.get("published_at")
+        if published_at:
+            lines.append(f"- **Published**: {published_at}")
         description = result.get("content") or result.get("snippet")
         if description:
             lines.append(f"- {description}")
@@ -477,11 +504,419 @@ def cmd_batch_search(args):
         if error:
             request_id = f" (request_id: {error.request_id})" if isinstance(error, ApiError) and error.request_id else ""
             output.append(f"Search failed: {error}{request_id}")
+            if isinstance(error, ApiError):
+                hint = _outdated_client_message(error.status, error.data)
+                if hint:
+                    output.append(hint)
         else:
             output.append(_format_search_response(response).rstrip())
         if index < len(queries) - 1:
             output.extend(["", "---", ""])
     print("\n".join(output))
+
+
+# --- Self-update ---------------------------------------------------------
+# Contract shared by all four CLIs (see docs/self-update.md):
+#   update --check          read-only; exit 5 when a newer release exists
+#   update                  verify and install the latest release
+#   update --version X.Y.Z  install a pinned tag
+#   update --force          reinstall even when already current
+# Local state that must survive an update: .env, runtime.conf.
+
+SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_UPDATE_REPO = "anysearch-ai/anysearch-skill"
+UPDATE_BACKUP_DIR = ".update-backup"
+UPDATE_PROTECTED_FILES = {".env", "runtime.conf"}
+UPDATE_PROTECTED_DIRS = {".git", ".update-backup", "__pycache__", ".idea"}
+UPDATE_EXIT_AVAILABLE = 5
+
+
+def _read_skill_version(path):
+    """Read the version from a SKILL.md frontmatter block."""
+    try:
+        with open(path, "r", encoding="utf-8-sig") as handle:
+            content = handle.read()
+    except OSError:
+        return ""
+    parts = content.split("---", 2)
+    if len(parts) < 3:
+        return ""
+    match = re.search(r"^version:\s*([^\s#]+)\s*(?:#.*)?$", parts[1], re.MULTILINE)
+    return match.group(1) if match else ""
+
+
+def _version_key(value):
+    core = re.split(r"[-+]", value.lstrip("vV"), maxsplit=1)[0]
+    numbers = []
+    for piece in core.split(".")[:3]:
+        try:
+            numbers.append(int(piece))
+        except ValueError:
+            numbers.append(0)
+    while len(numbers) < 3:
+        numbers.append(0)
+    # A release outranks its own prerelease (4.0.0 > 4.0.0-rc1).
+    release_rank = 0 if "-" in value.split("+", 1)[0] else 1
+    return (tuple(numbers), release_rank)
+
+
+def _compare_versions(left, right):
+    a, b = _version_key(left), _version_key(right)
+    return (a > b) - (a < b)
+
+
+def _update_hint():
+    script = os.path.abspath(__file__)
+    return f'python "{script}" update'
+
+
+def _require_download_url(url):
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() == "https":
+        return
+    insecure = os.environ.get("ANYSEARCH_SKILL_UPDATE_INSECURE", "").strip() == "1"
+    if parsed.scheme.lower() == "http" and (insecure or parsed.hostname in ("localhost", "127.0.0.1", "::1")):
+        return
+    raise ValueError(f"Refusing non-HTTPS download URL: {url}")
+
+
+def _fetch_json(url, timeout=10):
+    _require_download_url(url)
+    response = requests.get(url, timeout=timeout)
+    response.raise_for_status()
+    try:
+        payload = response.json()
+    except ValueError:
+        raise ValueError(f"Invalid JSON from {url}") from None
+    if not isinstance(payload, dict):
+        raise ValueError(f"Invalid release manifest from {url}")
+    return payload
+
+
+def _normalize_version(value):
+    version = str(value or "").strip().lstrip("vV")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version):
+        raise ValueError(f"Invalid release version: {value!r}")
+    return version
+
+
+def _resolve_release(target_version=""):
+    """Resolve the release to install from a manifest override, the CDN, or GitHub."""
+    repo = os.environ.get("ANYSEARCH_SKILL_REPO", "").strip() or DEFAULT_UPDATE_REPO
+    override = os.environ.get("ANYSEARCH_SKILL_RELEASE_URL", "").strip()
+    manifest_url = override or SKILL_MANIFEST_URL
+    manifest = {}
+    if manifest_url:
+        try:
+            manifest = _fetch_json(manifest_url)
+            _normalize_version(manifest.get("version"))
+        except Exception:
+            if override:
+                raise
+            # CDN unavailable: fall back to the GitHub release channel.
+            manifest = {}
+
+    archive_url = str(manifest.get("archive_url") or "")
+    sha256 = str(manifest.get("sha256") or "").strip().lower()
+    min_supported = str(manifest.get("min_supported") or "").strip().lstrip("vV")
+    release_url = str(manifest.get("release_url") or "")
+
+    if target_version:
+        version = _normalize_version(target_version)
+        if str(manifest.get("version") or "").strip().lstrip("vV") != version:
+            archive_url = ""
+            sha256 = ""
+            release_url = ""
+    elif manifest:
+        version = _normalize_version(manifest.get("version"))
+    else:
+        latest_url = f"https://github.com/{repo}/releases/latest"
+        response = requests.get(latest_url, allow_redirects=False, timeout=10)
+        location = response.headers.get("Location", "")
+        match = re.search(r"/tag/v?([^/?#]+)/?$", location)
+        if not match:
+            raise ValueError(f"Could not resolve the latest release tag from {latest_url} (HTTP {response.status_code})")
+        version = _normalize_version(match.group(1))
+
+    if not archive_url:
+        archive_url = f"https://github.com/{repo}/archive/refs/tags/v{version}.zip"
+    if not release_url:
+        release_url = f"https://github.com/{repo}/releases/tag/v{version}"
+    return {
+        "version": version,
+        "archive_url": archive_url,
+        "sha256": sha256,
+        "min_supported": min_supported,
+        "release_url": release_url,
+    }
+
+
+def _download_release(release, destination):
+    _require_download_url(release["archive_url"])
+    with requests.get(release["archive_url"], stream=True, timeout=120) as response:
+        if response.status_code != 200:
+            raise ValueError(f"Download failed (HTTP {response.status_code})")
+        with open(destination, "wb") as handle:
+            for chunk in response.iter_content(65536):
+                if chunk:
+                    handle.write(chunk)
+    if release["sha256"]:
+        digest = hashlib.sha256()
+        with open(destination, "rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+        if digest.hexdigest().lower() != release["sha256"]:
+            raise ValueError("Downloaded archive checksum does not match the release manifest")
+
+
+def _extract_release(archive, destination):
+    with zipfile.ZipFile(archive) as bundle:
+        for info in bundle.infolist():
+            if info.is_dir():
+                continue
+            normalized = os.path.normpath(info.filename)
+            target = os.path.abspath(os.path.join(destination, normalized))
+            if os.path.isabs(normalized) or normalized == ".." or not target.startswith(os.path.abspath(destination) + os.sep):
+                raise ValueError(f"Unsafe path in release archive: {info.filename}")
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with bundle.open(info) as source, open(target, "wb") as handle:
+                shutil.copyfileobj(source, handle)
+            mode = (info.external_attr >> 16) & 0o777
+            if mode:
+                os.chmod(target, mode)
+
+
+def _find_release_root(extracted):
+    if os.path.isfile(os.path.join(extracted, "SKILL.md")):
+        return extracted
+    for entry in sorted(os.listdir(extracted)):
+        candidate = os.path.join(extracted, entry)
+        if os.path.isfile(os.path.join(candidate, "SKILL.md")):
+            return candidate
+    raise ValueError("Release archive does not contain SKILL.md")
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify_checksums(root):
+    sums_path = os.path.join(root, "SHA256SUMS.txt")
+    if not os.path.isfile(sums_path):
+        raise ValueError("Release archive does not contain SHA256SUMS.txt")
+    verified = 0
+    with open(sums_path, "r", encoding="utf-8-sig") as handle:
+        for line in handle.read().splitlines():
+            match = re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?(.+)", line.strip())
+            if not match:
+                continue
+            expected, relative = match.group(1).lower(), match.group(2).replace("\\", "/")
+            target = os.path.join(root, relative)
+            if not os.path.isfile(target):
+                raise ValueError(f"Release archive is missing {relative}")
+            if _sha256_file(target) != expected:
+                raise ValueError(f"Checksum mismatch for {relative}")
+            verified += 1
+    if verified == 0:
+        raise ValueError("SHA256SUMS.txt contains no verifiable entries")
+    return verified
+
+
+def _release_files(root):
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if name not in UPDATE_PROTECTED_DIRS]
+        for name in files:
+            path = os.path.join(current, name)
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            if relative in UPDATE_PROTECTED_FILES:
+                continue
+            if relative.split("/", 1)[0] in UPDATE_PROTECTED_DIRS:
+                continue
+            yield relative
+
+
+def _prune_backups(backup_root):
+    try:
+        entries = sorted(
+            (os.path.join(backup_root, name) for name in os.listdir(backup_root)),
+            key=os.path.getmtime,
+            reverse=True,
+        )
+    except OSError:
+        return
+    for stale in entries[2:]:
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+def _replace_with_retry(source, destination, attempts=5):
+    """Replace a file, retrying Windows locks from AV/indexers."""
+    for attempt in range(attempts):
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as error:
+            transient = getattr(error, "winerror", None) in (5, 32) or error.errno in (11, 13)
+            if not transient or attempt == attempts - 1:
+                raise
+            time.sleep(0.2 * (attempt + 1))
+
+
+def _install_release(source_root, installed, latest):
+    files = sorted(_release_files(source_root))
+    if not files:
+        raise ValueError("Release archive contains no installable files")
+    stamp = f"{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
+    backup_root = os.path.join(SKILL_DIR, UPDATE_BACKUP_DIR, f"{installed}-to-{latest}-{stamp}")
+    existing = []
+    for relative in files:
+        destination = os.path.join(SKILL_DIR, relative)
+        if os.path.isfile(destination):
+            existing.append(relative)
+            backup_path = os.path.join(backup_root, relative)
+            os.makedirs(os.path.dirname(backup_path), exist_ok=True)
+            shutil.copy2(destination, backup_path)
+    try:
+        for relative in files:
+            source = os.path.join(source_root, relative)
+            destination = os.path.join(SKILL_DIR, relative)
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            temporary = destination + ".update-tmp"
+            with open(source, "rb") as reader, open(temporary, "wb") as writer:
+                shutil.copyfileobj(reader, writer)
+            os.chmod(temporary, os.stat(source).st_mode)
+            _replace_with_retry(temporary, destination)
+        _verify_checksums(SKILL_DIR)
+    except Exception:
+        for relative in existing:
+            backup_path = os.path.join(backup_root, relative)
+            if os.path.isfile(backup_path):
+                destination = os.path.join(SKILL_DIR, relative)
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                shutil.copy2(backup_path, destination)
+        for relative in files:
+            if relative not in existing:
+                partial = os.path.join(SKILL_DIR, relative)
+                if os.path.isfile(partial):
+                    os.remove(partial)
+            temporary = os.path.join(SKILL_DIR, relative) + ".update-tmp"
+            if os.path.isfile(temporary):
+                os.remove(temporary)
+        raise
+    _prune_backups(os.path.dirname(backup_root))
+    return backup_root
+
+
+def cmd_update(args):
+    check_only = bool(args.check)
+    as_json = bool(args.json)
+    installed = _read_skill_version(os.path.join(SKILL_DIR, "SKILL.md"))
+    if not installed:
+        installed = CLIENT_HEADER.split("/", 1)[-1]
+
+    def fail(message):
+        if as_json:
+            print(json.dumps({"ok": False, "command": "update", "error": message}, ensure_ascii=False))
+        else:
+            print(f"Update failed: {message}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        release = _resolve_release(args.target_version or "")
+    except Exception as error:
+        fail(str(error))
+
+    latest = release["version"]
+    comparison = _compare_versions(installed, latest)
+    update_available = comparison < 0
+    required = bool(release["min_supported"]) and _compare_versions(installed, release["min_supported"]) < 0
+
+    if check_only:
+        if as_json:
+            print(json.dumps({
+                "ok": True,
+                "command": "update",
+                "installed": installed,
+                "latest": latest,
+                "update_available": update_available,
+                "required": required,
+                "release_url": release["release_url"],
+            }, ensure_ascii=False))
+        else:
+            status = "update available" if update_available else "up to date"
+            if required:
+                status = "update required"
+            lines = [
+                "## AnySearch Skill Update", "",
+                f"- Installed: v{installed}",
+                f"- Latest: v{latest}",
+                f"- Status: {status}",
+                f"- Required: {'yes' if required else 'no'}",
+            ]
+            if required and release["min_supported"]:
+                lines.append(f"- Server minimum: v{release['min_supported']}")
+            if update_available or required:
+                lines.extend(["", "Run the skill's `update` command to install the latest release."])
+            print("\n".join(lines))
+        sys.exit(UPDATE_EXIT_AVAILABLE if (update_available or required) else 0)
+
+    if not update_available and not required and not args.force and not args.target_version:
+        if as_json:
+            print(json.dumps({
+                "ok": True,
+                "command": "update",
+                "installed": installed,
+                "latest": latest,
+                "updated": False,
+                "up_to_date": True,
+                "release_url": release["release_url"],
+            }, ensure_ascii=False))
+        else:
+            print(f"AnySearch skill is already up to date (v{installed}).")
+        sys.exit(0)
+
+    if comparison > 0 and not args.target_version and not args.force:
+        fail(f"Refusing to downgrade from v{installed} to v{latest}; pass --version or --force to override")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="anysearch-update-") as workdir:
+            archive = os.path.join(workdir, "release.zip")
+            _download_release(release, archive)
+            extracted = os.path.join(workdir, "release")
+            os.makedirs(extracted)
+            _extract_release(archive, extracted)
+            root = _find_release_root(extracted)
+            packaged_version = _normalize_version(_read_skill_version(os.path.join(root, "SKILL.md")))
+            if packaged_version != latest:
+                raise ValueError(f"Release archive version v{packaged_version} does not match v{latest}")
+            _verify_checksums(root)
+            backup_root = _install_release(root, installed, latest)
+    except Exception as error:
+        fail(str(error))
+
+    if as_json:
+        print(json.dumps({
+            "ok": True,
+            "command": "update",
+            "installed": installed,
+            "latest": latest,
+            "updated": True,
+            "from": installed,
+            "to": latest,
+            "backup": backup_root,
+            "restart_required": True,
+        }, ensure_ascii=False))
+    else:
+        print("\n".join([
+            "## AnySearch Skill Update", "",
+            f"- Installed: v{installed}",
+            f"- Updated to: v{latest}",
+            f"- Backup: {backup_root}", "",
+            "The skill was updated. Re-read SKILL.md (or run `doc`) before continuing.",
+        ]))
 
 
 # BEGIN GENERATED:DOC_SPEC
@@ -700,6 +1135,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Shared max results (1-10) injected into all query items (item's own max_results takes precedence).",
     )
     batch_p.set_defaults(func=cmd_batch_search)
+
+    update_p = subparsers.add_parser(
+        "update",
+        help="Check for or install a newer skill release",
+        description=(
+            "Check for or install a newer AnySearch skill release.\n\n"
+            "The update is downloaded from the official GitHub release, its bundled\n"
+            "SHA256SUMS.txt is verified, and only distribution files are replaced.\n"
+            "Local state (.env, runtime.conf) is preserved and a rollback backup is kept.\n\n"
+            "Exit codes: 0 = up to date/updated, 5 = update available (--check), 1 = error."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  anysearch update --check\n"
+            "  anysearch update\n"
+            "  anysearch update --check --json\n"
+            "  anysearch update --version 4.0.0\n"
+        ),
+    )
+    update_p.add_argument("--check", action="store_true", help="Only report whether a newer release exists (no changes).")
+    update_p.add_argument("--json", action="store_true", help="Emit a single machine-readable JSON object.")
+    update_p.add_argument("--version", dest="target_version", help="Install a pinned release tag instead of the latest.")
+    update_p.add_argument("--force", action="store_true", help="Reinstall even when the installed version is current.")
+    update_p.set_defaults(func=cmd_update)
 
     # Accept the documented placement after a command without overwriting a
     # global --api_key when the command-specific option is omitted.

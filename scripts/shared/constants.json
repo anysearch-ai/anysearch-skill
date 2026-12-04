@@ -1,8 +1,10 @@
 {
   "api_base_url": "https://api.anysearch.com",
+  "cdn_public_base_url": "https://cdn.anysearch.com/anysearch-skill",
+  "skill_manifest_url": "https://cdn.anysearch.com/anysearch-skill/latest.json",
   "available_domains": [
-    "general", "resource", "social_media", "finance", "academic",
-    "legal", "health", "business", "security", "ip", "code",
-    "energy", "environment", "agriculture", "travel", "film", "gaming"
+    "general", "resource", "code", "finance", "academic",
+    "legal", "health", "business", "cybersecurity", "ip", "energy",
+    "environment", "agriculture", "travel", "film", "gaming"
   ]
 }

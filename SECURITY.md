@@ -48,3 +48,5 @@ This policy covers:
 - Use `.env` files locally (already in `.gitignore`)
 - Rotate API keys periodically
 - Use the minimum required permissions
+- Update with the built-in `update` command, which verifies the release's `SHA256SUMS.txt` before replacing files; never pipe a remote install script into a shell
+- Publishing credentials live only in GitHub Environment secrets with required reviewers; never put them in repository variables, workflow files, or logs

@@ -10,7 +10,7 @@ version only has to be edited in one place.
 Usage:
     python scripts/generate.py                 # Regenerate all generated files
     python scripts/generate.py --check         # Verify generated files are up-to-date (for CI)
-    python scripts/generate.py --bump 3.2.0    # Update SKILL.md, then regenerate everything
+    python scripts/generate.py --bump 4.0.0    # Update SKILL.md, then regenerate everything
 """
 
 import hashlib
@@ -61,6 +61,17 @@ MARKERS = {
 def load_constants():
     with open(os.path.join(SHARED_DIR, "constants.json"), "r", encoding="utf-8") as f:
         constants = json.load(f)
+
+    base_url = str(constants.get("cdn_public_base_url", "")).strip().rstrip("/")
+    if not base_url.startswith("https://"):
+        raise ValueError("constants.json cdn_public_base_url must be an https URL")
+    constants["cdn_public_base_url"] = base_url
+
+    manifest_url = str(constants.get("skill_manifest_url", "")).strip()
+    if not manifest_url.startswith("https://") or not manifest_url.endswith(".json"):
+        raise ValueError("constants.json skill_manifest_url must be an https .../latest.json URL")
+    constants["skill_manifest_url"] = manifest_url
+
     constants["skill_version"] = load_skill_version()
     return constants
 
@@ -131,11 +142,13 @@ def render_constants(ext, constants):
     """Render constants block in the target language syntax."""
     client_header = f'skill/{constants["skill_version"]}'
     base_url = constants["api_base_url"]
+    manifest_url = constants["skill_manifest_url"]
     domains = constants["available_domains"]
 
     if ext == ".py":
         lines = [f'CLIENT_HEADER = "{client_header}"']
         lines.append(f'API_BASE_URL = os.environ.get("ANYSEARCH_API_BASE_URL", "{base_url}").rstrip("/")')
+        lines.append(f'SKILL_MANIFEST_URL = "{manifest_url}"')
         lines.append("AVAILABLE_DOMAINS = [")
         for i in range(0, len(domains), 6):
             chunk = domains[i:i+6]
@@ -146,6 +159,7 @@ def render_constants(ext, constants):
     elif ext == ".js":
         lines = [f'const CLIENT_HEADER = "{client_header}";']
         lines.append(f'const API_BASE_URL = (process.env.ANYSEARCH_API_BASE_URL || "{base_url}").replace(/\\/$/, "");')
+        lines.append(f'const SKILL_MANIFEST_URL = "{manifest_url}";')
         lines.append("const AVAILABLE_DOMAINS = [")
         for i in range(0, len(domains), 6):
             chunk = domains[i:i+6]
@@ -156,6 +170,7 @@ def render_constants(ext, constants):
     elif ext == ".ps1":
         lines = [f'$CLIENT_HEADER = "{client_header}"']
         lines.append(f'$API_BASE_URL = if ($env:ANYSEARCH_API_BASE_URL) {{ $env:ANYSEARCH_API_BASE_URL.TrimEnd("/") }} else {{ "{base_url}" }}')
+        lines.append(f'$SKILL_MANIFEST_URL = "{manifest_url}"')
         lines.append("$AVAILABLE_DOMAINS = @(")
         chunks = [domains[i:i+6] for i in range(0, len(domains), 6)]
         for idx, chunk in enumerate(chunks):
@@ -167,6 +182,7 @@ def render_constants(ext, constants):
     elif ext == ".sh":
         lines = [f'CLIENT_HEADER="{client_header}"']
         lines.extend([f'API_BASE_URL="${{ANYSEARCH_API_BASE_URL:-{base_url}}}"', 'API_BASE_URL="${API_BASE_URL%/}"'])
+        lines.append(f'SKILL_MANIFEST_URL="{manifest_url}"')
         lines.append("AVAILABLE_DOMAINS=(" + " ".join(f'"{d}"' for d in domains) + ")")
         return "\n".join(lines)
 

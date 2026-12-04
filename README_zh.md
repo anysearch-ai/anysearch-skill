@@ -37,18 +37,19 @@ Skill 本身不单独提供服务端 SLA、角色权限或审计承诺；相关�
 
 以下为已在固定版本上验证的最短路径。详细的手动步骤、多运行时检测与失败定位见文末「详细运行时检测与排障」。
 
-1. 下载固定版本并解压（将 `v3.1.1` 替换为最新 tag）。
+1. 从官方下载固定版本并解压（GitHub 镜像见下文）。
 2. 重命名并移动到智能体的 skill 目录。
 3. 选择一个可用运行时，运行 `doc` 完成本地自检。
 4. 可选：执行一次真实搜索确认连接（匿名或配置 key 均可）。
 
 ```bash
-# 1. 下载固定版本并解压
-curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v3.1.1.zip
+# 1. 从官方下载固定版本并解压
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+# GitHub 镜像：https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
 unzip anysearch-skill.zip
 
 # 2. 放入智能体 skill 目录（以 OpenCode 为例）
-mv anysearch-skill-3.1.1 ~/.opencode/skills/anysearch
+mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
 
 # 3. 本地自检（任选一个可用运行时）
 python3 <skill_dir>/scripts/anysearch_cli.py doc
@@ -72,22 +73,24 @@ python3 <skill_dir>/scripts/anysearch_cli.py search "hello world" --max_results 
 或手动下载安装（Linux/macOS/Git Bash）：
 
 ```bash
-# 本文推荐锁定版本（官方下载文档使用 main.zip 最新包）。请将 v3.1.1 替换为最新 tag
-# 最新 tag 见 https://github.com/anysearch-ai/anysearch-skill/releases
-curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v3.1.1.zip
-# 或使用：wget -O anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v3.1.1.zip
+# 本文推荐锁定版本，从官方下载。最新版本号见：
+# https://cdn.anysearch.com/anysearch-skill/latest.json
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+# GitHub 镜像：
+# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
+# 或使用：wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
 # 官方文档使用不锁版本的最新包：.../archive/refs/heads/main.zip（实际解压目录为 anysearch-skill-main）
 
-# 解压 —— 会生成一个名为 anysearch-skill-<ref> 的目录，例如 anysearch-skill-3.1.1
+# 解压 —— 会生成一个名为 anysearch-skill-<ref> 的目录，例如 anysearch-skill-4.0.0
 unzip anysearch-skill.zip
 
 # 将其移动到智能体的 skill 目录，并重命名为 "anysearch"。
 # 请根据你下载的 ref 调整源目录名。
-# Claude Code:     mv anysearch-skill-3.1.1 ~/.claude/skills/anysearch
-# OpenCode:        mv anysearch-skill-3.1.1 ~/.opencode/skills/anysearch
-# Cursor/Windsurf: mv anysearch-skill-3.1.1 <project>/.skills/anysearch
-# 通用:            mv anysearch-skill-3.1.1 <your_agent_skill_dir>/anysearch
-# 共享智能体:      mv anysearch-skill-3.1.1 ~/.agents/skills/anysearch
+# Claude Code:     mv anysearch-skill-4.0.0 ~/.claude/skills/anysearch
+# OpenCode:        mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
+# Cursor/Windsurf: mv anysearch-skill-4.0.0 <project>/.skills/anysearch
+# 通用:            mv anysearch-skill-4.0.0 <your_agent_skill_dir>/anysearch
+# 共享智能体:      mv anysearch-skill-4.0.0 ~/.agents/skills/anysearch
 # OpenClaw:        openclaw skills install anysearch   # 目录为 ~/.openclaw/skills/anysearch
 ```
 
@@ -116,65 +119,7 @@ API key **是可选项，但强烈建议配置**。没有 key 时，仍可通过
 
 ### 获取 API Key
 
-有两种方式，任选其一。
-
-#### 方式一：访问官网创建（手动）
-
 访问 https://anysearch.com/console/api-keys 注册并创建一个免费的 API key。
-
-#### 方式二：命令行 + 邮箱自助注册（推荐，智能体可自动完成）
-
-智能体可以在**一次调用**中完成注册并获取 API key —— 无需验证码，无需手动注册。向用户索取一个**真实邮箱地址**，它将作为账户用户名。
-
-> **端点一致性说明：** `scripts/shared/doc_spec.md` 只列出 `/v1/search`、`/v1/sub-domains`、`/v1/extract`，未列出本注册端点；此处以实际接口与 `README.md` 为准。`scripts/shared/constants.json` 的 `api_base_url` 为 `https://api.anysearch.com`，与下方端点一致。
-
-```bash
-curl -s -X POST "https://api.anysearch.com/v1/auth/email/register" \
-  -H "Content-Type: application/json" \
-  -d '{"email": "you@example.com"}'
-```
-
-成功响应（`code: 0`）返回账户信息和**只显示一次**的明文 API key：
-
-```json
-{
-  "code": 0,
-  "message": "success",
-  "data": {
-    "username": "you@example.com",
-    "email": "you@example.com",
-    "login_url": "https://www.anysearch.com/login",
-    "api_key": {
-      "id": "key_xxxxxxxx",
-      "key": "as_sk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-      "key_prefix": "as_sk_xxxxxx...",
-      "name": "default",
-      "rate_limit": 100,
-      "quota_limit": 0,
-      "expires_at": null,
-      "created_at": "2026-06-23T10:23:00Z"
-    }
-  }
-}
-```
-
-成功后必须：
-
-1. 将 `data.api_key.key` 写入 `.env`，格式为 `ANYSEARCH_API_KEY=<key>`（该 key 只显示一次，之后可从控制台重新获取）。
-2. 告知用户其用户名（= 邮箱）和 `login_url`。
-3. 不要回显、打印或提交 key。
-
-错误处理（出错时 `code` 恒为 `-1`，按 `message` 分支）：
-
-| message                        | 处理方式                                                     |
-| ------------------------------ | ------------------------------------------------------------ |
-| `Invalid email address.`       | 请用户重新输入邮箱                                           |
-| `email_already_registered`     | 邮箱已被占用；告知用户在 `login_url` 登录，**不要**重试      |
-| 包含 `Rate limited`            | 从 message 读取重试秒数（如 `retry after 300 seconds`），等待后重试 |
-| 以 `Key creation failed.` 开头 | 账户已创建但 key 创建失败；从 message 取邮箱与 URL，告知用户登录后手动创建 |
-| `Internal server error.`       | 稍后重试，或回退到匿名访问                                   |
-
-> 邮箱必须真实且可接收邮件。注册与匿名使用互斥；用户选定其一后，不要在流程中途切换。
 
 ### 如何配置
 
@@ -232,6 +177,44 @@ python3 <skill_dir>/scripts/anysearch_cli.py search "hello world" --max_results 
 ```
 
 成功的 JSON 响应即确认 API 连接正常（匿名或配置 key 均可）。若上述命令失败、或本机没有 `python3`，按下一节切换运行时。
+
+## 更新 Skill
+
+随包 CLI 支持原地自更新。更新从官方 CDN（`cdn.anysearch.com`，AWS S3/CloudFront）下载，不可用时回退 GitHub Release；按发布包内的 `SHA256SUMS.txt` 校验，并逐文件安装，因此损坏或版本不匹配的归档会被拒绝。`.env` 与 `runtime.conf` 不会被覆盖；被替换的旧文件会备份到 `.update-backup/` 以便回滚。
+
+```bash
+# 1. 只读检查：退出码 0 = 已是最新，5 = 有可用更新，1 = 检查失败
+python3 <skill_dir>/scripts/anysearch_cli.py update --check
+
+# 2. 安装最新版本
+python3 <skill_dir>/scripts/anysearch_cli.py update
+
+# 机器可读 / 指定版本 / 强制重装
+python3 <skill_dir>/scripts/anysearch_cli.py update --check --json
+python3 <skill_dir>/scripts/anysearch_cli.py update --version <X.Y.Z>
+python3 <skill_dir>/scripts/anysearch_cli.py update --force
+```
+
+四个运行时支持同一套命令：
+
+| 运行时 | 更新命令 |
+|--------|----------|
+| Python | `python3 <skill_dir>/scripts/anysearch_cli.py update` |
+| Node.js | `node <skill_dir>/scripts/anysearch_cli.js update` |
+| PowerShell | `powershell -ExecutionPolicy Bypass -File <skill_dir>/scripts/anysearch_cli.ps1 update` |
+| Bash | `bash <skill_dir>/scripts/anysearch_cli.sh update` |
+
+AI agent 应在每个会话首次搜索前运行一次 `update --check`；当存在新版本，或 API 明确提示客户端版本过低（HTTP 426 / `min_client_version`）时，直接调用 `update`。更新完成后重新读取 `SKILL.md` 或运行 `doc`；若宿主只在启动时加载 skill，请提示用户重启会话。
+
+**Git 检出：** 若 skill 目录是本仓库的 git clone，`update` 仍然可用，但会让已跟踪文件处于修改状态；这种安装形态建议改用 `git pull`。
+
+**依赖：** 更新器只使用运行时自带能力（Python 需要 `requests`）、一个 zip 解压工具（`unzip`、`tar` 或 PowerShell `Expand-Archive`），以及到 CDN（或镜像）的 HTTPS 访问。
+
+**镜像 / 离线：** 默认读取 `https://cdn.anysearch.com/anysearch-skill/latest.json`，CDN 不可达时回退 GitHub `releases/latest`。`ANYSEARCH_SKILL_RELEASE_URL` 可覆盖 manifest URL（严格模式，不回落）用于企业镜像；`ANYSEARCH_SKILL_REPO` 覆盖 GitHub 兜底的 `owner/repo`。`ANYSEARCH_SKILL_UPDATE_INSECURE=1` 仅用于测试，允许明文 HTTP。
+
+**旧版本：** 在 `update` 命令发布之前的版本需要先用上面的 zip 重装一次；之后的更新都可以走 CLI。
+
+维护者：跨运行时契约与测试范围见 [`docs/self-update.md`](./docs/self-update.md)。发布由 `.github/workflows/release-cdn.yml` 自动完成：`scripts/build_release.py` 生成确定性 zip 与 `latest.json`，`scripts/publish_cdn.py` 上传到 AWS S3（优先 AWS OIDC，凭据只放 Environment secrets）。
 
 ## 任务案例
 
@@ -418,7 +401,7 @@ request_id: <request_id>
   "query": "AAPL stock quote",
   "domain": "finance",
   "sub_domain": "finance.quote",
-  "sub_domain_params": { "type": "stock", "symbol": "AAPL", "cn_code": "" },
+  "sub_domain_params": { "type": "stock", "market": "US", "symbol": "AAPL" },
   "max_results": 3
 }
 ```
@@ -1245,7 +1228,8 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 │   │   ├── bug-report.yml       # Bug 报告模板
 │   │   └── feature-request.yml  # 功能请求模板
 │   └── workflows/
-│       └── ci.yml               # CI 工作流
+│       ├── ci.yml               # CI 工作流
+│       └── release-cdn.yml      # Release -> AWS S3 -> cdn.anysearch.com
 ├── LICENSE                      # Apache-2.0 许可证
 ├── NOTICE                       # 版权与归属声明
 ├── README.md                    # 英文说明
@@ -1254,7 +1238,9 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 ├── SHA256SUMS.txt               # 四个 CLI 脚本的 SHA-256 校验值
 ├── SKILL.md                     # 面向 AI 智能体的 skill 定义
 ├── requirements.txt             # Python CLI 依赖（requests）
+├── requirements-release.txt     # CDN 发布依赖（boto3）
 ├── docs/
+│   ├── self-update.md           # 四个 CLI 的自更新契约
 │   └── use-cases/               # 六个任务案例页
 │       ├── coding-research.md
 │       ├── vertical-search.md
@@ -1276,12 +1262,14 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
     ├── anysearch_cli.sh         # Bash CLI
     ├── generate.py              # 重新生成 4 个 CLI 的共享代码块
     ├── test_cli.py              # CLI 测试
+    ├── build_release.py         # 构建 CDN zip + latest.json
+    ├── publish_cdn.py           # 上传到 AWS S3
     └── shared/                  # CLI 读取的唯一数据源
-        ├── constants.json       # 可用领域列表 + API base URL
+        ├── constants.json       # 可用领域列表 + API/CDN URL
         └── doc_spec.md          # 面向 AI 的接口规范（由 `doc` 渲染）
 ```
 
-> `.env` 与 `runtime.conf` 在安装/运行时生成，已被 `.gitignore` 忽略，不属于仓库内容。
+> `.env` 与 `runtime.conf` 在安装/运行时生成，已被 `.gitignore` 忽略，不属于仓库内容。`update` 产生的回滚备份在 `.update-backup/`，构建产物在 `dist/`，同样不会进入版本库。
 
 ## 常见问题（FAQ）
 
@@ -1290,7 +1278,7 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 - **`extract` 支持 PDF 吗？** 不支持。仅支持 HTML/XHTML、纯文本、JSON、Markdown，正文上限 50,000 字符。
 - **`batch_search` 某项失败会导致整批失败吗？** 不会。单项失败不阻塞其他项，需逐项保留结果与失败。
 - **安装失败怎么排查？** 见「详细运行时检测与排障」：先确认可用运行时，再用 `doc` 自检。
-- **应该下载哪个版本？** 以最新正式 Release tag 为准，不要用未发布的修复冒充已发布版本。
+- **应该下载哪个版本？** 以 `https://cdn.anysearch.com/anysearch-skill/latest.json`（或最新正式 GitHub Release tag）为准，不要用未发布的修复冒充已发布版本。
 
 ## 相关官方仓库
 

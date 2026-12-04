@@ -39,12 +39,13 @@ function Load-Env {
 Load-Env
 
 # BEGIN GENERATED:CONSTANTS
-$CLIENT_HEADER = "skill/3.1.1"
+$CLIENT_HEADER = "skill/4.0.0"
 $API_BASE_URL = if ($env:ANYSEARCH_API_BASE_URL) { $env:ANYSEARCH_API_BASE_URL.TrimEnd("/") } else { "https://api.anysearch.com" }
+$SKILL_MANIFEST_URL = "https://cdn.anysearch.com/anysearch-skill/latest.json"
 $AVAILABLE_DOMAINS = @(
-    "general", "resource", "social_media", "finance", "academic", "legal",
-    "health", "business", "security", "ip", "code", "energy",
-    "environment", "agriculture", "travel", "film", "gaming"
+    "general", "resource", "code", "finance", "academic", "legal",
+    "health", "business", "cybersecurity", "ip", "energy", "environment",
+    "agriculture", "travel", "film", "gaming"
 )
 # END GENERATED:CONSTANTS
 
@@ -62,18 +63,28 @@ function New-ApiHttpClient {
     return $client
 }
 
+function ConvertFrom-JsonPreserveStrings {
+    param([string]$Text)
+    # PowerShell 7.2+ converts ISO 8601 strings to DateTime by default. API
+    # fields such as published_at are strings and must keep their wire format.
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey("DateKind")) {
+        return ($Text | ConvertFrom-Json -DateKind String)
+    }
+    return ($Text | ConvertFrom-Json)
+}
+
 function ConvertFrom-ApiHttpResponse {
     param($Response)
     try {
         $rawJson = $Response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-        $body = ConvertTo-HashtableDeep ($rawJson | ConvertFrom-Json)
+        $body = ConvertTo-HashtableDeep (ConvertFrom-JsonPreserveStrings $rawJson)
     } catch {
         return @{ Ok = $false; Message = "Invalid JSON response (HTTP $([int]$Response.StatusCode)): $($rawJson.Substring(0, [Math]::Min(500, $rawJson.Length)))"; RequestId = ""; Data = $null }
     }
     $ok = $Response.IsSuccessStatusCode -and (($null -eq $body["code"]) -or $body["code"] -eq 0)
     if (-not $ok) {
         $message = if ($body["message"]) { [string]$body["message"] } else { "HTTP $([int]$Response.StatusCode)" }
-        return @{ Ok = $false; Message = $message; RequestId = [string]$body["request_id"]; Data = $body["data"] }
+        return @{ Ok = $false; Message = $message; RequestId = [string]$body["request_id"]; Data = $body["data"]; Status = [int]$Response.StatusCode }
     }
     return @{ Ok = $true; Body = $body }
 }
@@ -118,6 +129,10 @@ function Get-RestBodyOrExit {
         $detail = if ($Result.RequestId) { " (request_id: $($Result.RequestId))" } else { "" }
         Write-Error "API Error: $($Result.Message)$detail"
         if ($Result.Data -and $Result.Data.Count -gt 0) { Write-Error "Response data: $($Result.Data | ConvertTo-Json -Depth 10 -Compress)" }
+        $status = 0
+        if ($Result.ContainsKey("Status")) { $status = [int]$Result["Status"] }
+        $hint = Get-OutdatedClientMessage -Status $status -Data $Result.Data
+        if ($hint) { Write-Error $hint }
         exit 1
     }
     return $Result.Body
@@ -139,6 +154,7 @@ function Format-SearchResponse {
         $title = if ($item["title"]) { $item["title"] } else { "(Untitled)" }
         $lines.Add("### $($i + 1). $title")
         if ($item["url"]) { $lines.Add("- **URL**: $($item['url'])") }
+        if ($item["published_at"]) { $lines.Add("- **Published**: $($item['published_at'])") }
         $description = if ($item["content"]) { $item["content"] } else { $item["snippet"] }
         if ($description) { $lines.Add("- $description") }
         $lines.Add("")
@@ -553,12 +569,468 @@ function Invoke-BatchSearch {
         if (-not $result.Ok) {
             $detail = if ($result.RequestId) { " (request_id: $($result.RequestId))" } else { "" }
             $output.Add("Search failed: $($result.Message)$detail")
+            $status = 0
+            if ($result.ContainsKey("Status")) { $status = [int]$result["Status"] }
+            $hint = Get-OutdatedClientMessage -Status $status -Data $result.Data
+            if ($hint) { $output.Add($hint) }
         } else {
             $output.Add((Format-SearchResponse $result.Body).TrimEnd())
         }
         if ($index -lt $finalQueries.Count - 1) { $output.Add(""); $output.Add("---"); $output.Add("") }
     }
     Write-Output ($output -join "`n")
+}
+
+# --- Self-update ---------------------------------------------------------
+# Contract shared by all four CLIs (see docs/self-update.md):
+#   update --check          read-only; exit 5 when a newer release exists
+#   update                  verify and install the latest release
+#   update --version X.Y.Z  install a pinned tag
+#   update --force          reinstall even when already current
+# Local state that must survive an update: .env, runtime.conf.
+
+$SKILL_DIR = Split-Path -Parent $SCRIPT_DIR
+$UPDATE_DEFAULT_REPO = "anysearch-ai/anysearch-skill"
+$UPDATE_BACKUP_DIR = ".update-backup"
+$UPDATE_PROTECTED_FILES = @(".env", "runtime.conf")
+$UPDATE_PROTECTED_DIRS = @(".git", ".update-backup", "__pycache__", ".idea")
+$UPDATE_EXIT_AVAILABLE = 5
+
+function Get-SkillVersion {
+    param([string]$Path)
+    try {
+        if (-not (Test-Path -LiteralPath $Path)) { return "" }
+        $content = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    } catch {
+        return ""
+    }
+    $parts = $content -split '---', 3
+    if ($parts.Count -lt 3) { return "" }
+    $match = [regex]::Match($parts[1], '(?m)^version:\s*([^\s#]+)')
+    if ($match.Success) { return $match.Groups[1].Value }
+    return ""
+}
+
+function Get-VersionKey {
+    param([string]$Version)
+    $clean = ($Version.Trim() -replace '^[vV]', '')
+    $core = ($clean -split '[-+]', 2)[0]
+    $pieces = $core -split '\.'
+    $numbers = @()
+    for ($i = 0; $i -lt 3; $i++) {
+        $value = 0
+        if ($i -lt $pieces.Count) { [void][int]::TryParse($pieces[$i], [ref]$value) }
+        $numbers += $value
+    }
+    $releaseRank = 1
+    if ((($clean -split '\+', 2)[0]).Contains("-")) { $releaseRank = 0 }
+    return @{ Numbers = $numbers; ReleaseRank = $releaseRank }
+}
+
+function Compare-SkillVersions {
+    param([string]$Left, [string]$Right)
+    $a = Get-VersionKey $Left
+    $b = Get-VersionKey $Right
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($a.Numbers[$i] -gt $b.Numbers[$i]) { return 1 }
+        if ($a.Numbers[$i] -lt $b.Numbers[$i]) { return -1 }
+    }
+    if ($a.ReleaseRank -gt $b.ReleaseRank) { return 1 }
+    if ($a.ReleaseRank -lt $b.ReleaseRank) { return -1 }
+    return 0
+}
+
+function Get-UpdateHint {
+    $script = Join-Path $SCRIPT_DIR "anysearch_cli.ps1"
+    return "powershell -ExecutionPolicy Bypass -File `"$script`" update"
+}
+
+function Get-OutdatedClientMessage {
+    param([int]$Status, $Data)
+    $installed = Get-SkillVersion (Join-Path $SKILL_DIR "SKILL.md")
+    if (-not $installed) { $installed = $CLIENT_HEADER.Split("/")[1] }
+    $minVersion = ""
+    if ($Data -is [hashtable] -and $Data["min_client_version"]) {
+        $minVersion = ([string]$Data["min_client_version"]).Trim() -replace '^[vV]', ''
+    }
+    if ($Status -eq 426 -or ($minVersion -and (Compare-SkillVersions $installed $minVersion) -lt 0)) {
+        return "The installed AnySearch skill (v$installed) is no longer supported by the server. Update it: $(Get-UpdateHint)"
+    }
+    return ""
+}
+
+function ConvertTo-SkillVersion {
+    param([string]$Value)
+    $version = ($Value.Trim() -replace '^[vV]', '')
+    if (-not ($version -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')) {
+        throw "Invalid release version: '$Value'"
+    }
+    return $version
+}
+
+function Assert-DownloadUrl {
+    param([string]$Url)
+    $uri = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) { throw "Invalid download URL: $Url" }
+    if ($uri.Scheme -eq "https") { return }
+    $insecure = ($env:ANYSEARCH_SKILL_UPDATE_INSECURE -eq "1")
+    if ($uri.Scheme -eq "http" -and ($insecure -or @("localhost", "127.0.0.1", "::1") -contains $uri.Host)) { return }
+    throw "Refusing non-HTTPS download URL: $Url"
+}
+
+function Invoke-UpdateHttpGet {
+    param([string]$Url, [bool]$FollowRedirects = $true, [int]$TimeoutSeconds = 30)
+    Assert-DownloadUrl $Url
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $FollowRedirects
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    $client.DefaultRequestHeaders.Add("User-Agent", "anysearch-skill-updater")
+    $client.DefaultRequestHeaders.Add("X-Anysearch-Client", $CLIENT_HEADER)
+    $response = $null
+    try {
+        $response = $client.GetAsync($Url).GetAwaiter().GetResult()
+        $status = [int]$response.StatusCode
+        $location = ""
+        if ($null -ne $response.Headers.Location) { $location = $response.Headers.Location.ToString() }
+        $bytes = [byte[]]@()
+        if ($status -ge 200 -and $status -lt 300) {
+            $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        }
+        return @{ Status = $status; Location = $location; Bytes = $bytes }
+    } finally {
+        if ($null -ne $response) { $response.Dispose() }
+        $client.Dispose()
+    }
+}
+
+function Get-UpdateManifest {
+    param([string]$Url, [int]$TimeoutSeconds = 10)
+    $result = Invoke-UpdateHttpGet -Url $Url -TimeoutSeconds $TimeoutSeconds
+    if ($result.Status -lt 200 -or $result.Status -ge 300) { throw "HTTP $($result.Status) for $Url" }
+    $text = [System.Text.Encoding]::UTF8.GetString($result.Bytes)
+    try {
+        return ConvertTo-HashtableDeep ($text | ConvertFrom-Json)
+    } catch {
+        throw "Invalid JSON from $Url"
+    }
+}
+
+function Resolve-SkillRelease {
+    param([string]$TargetVersion)
+    $repo = $env:ANYSEARCH_SKILL_REPO
+    if (-not $repo) { $repo = $UPDATE_DEFAULT_REPO }
+    $repo = $repo.Trim()
+    $override = $env:ANYSEARCH_SKILL_RELEASE_URL
+    if ($override) { $override = $override.Trim() }
+    $manifestUrl = if ($override) { $override } else { $SKILL_MANIFEST_URL }
+    $manifest = $null
+    if ($manifestUrl) {
+        try {
+            $manifest = Get-UpdateManifest $manifestUrl
+            [void](ConvertTo-SkillVersion ([string]$manifest["version"]))
+        } catch {
+            if ($override) { throw }
+            # CDN unavailable: fall back to the GitHub release channel.
+            $manifest = $null
+        }
+    }
+
+    $archiveUrl = ""
+    $sha256 = ""
+    $minSupported = ""
+    $releaseUrl = ""
+    $version = ""
+    if ($manifest) {
+        if ($manifest["archive_url"]) { $archiveUrl = [string]$manifest["archive_url"] }
+        if ($manifest["sha256"]) { $sha256 = ([string]$manifest["sha256"]).Trim().ToLowerInvariant() }
+        if ($manifest["min_supported"]) { $minSupported = ([string]$manifest["min_supported"]).Trim() -replace '^[vV]', '' }
+        if ($manifest["release_url"]) { $releaseUrl = [string]$manifest["release_url"] }
+    }
+
+    if ($TargetVersion) {
+        $version = ConvertTo-SkillVersion $TargetVersion
+        $manifestVersion = ""
+        if ($manifest -and $manifest["version"]) { $manifestVersion = ([string]$manifest["version"]).Trim() -replace '^[vV]', '' }
+        if ($manifestVersion -ne $version) {
+            $archiveUrl = ""
+            $sha256 = ""
+            $releaseUrl = ""
+        }
+    } elseif ($manifest -and $manifest["version"]) {
+        $version = ConvertTo-SkillVersion ([string]$manifest["version"])
+    } else {
+        $latestUrl = "https://github.com/$repo/releases/latest"
+        $response = Invoke-UpdateHttpGet -Url $latestUrl -FollowRedirects $false -TimeoutSeconds 10
+        $match = [regex]::Match($response.Location, '/tag/v?([^/?#]+)/?$')
+        if (-not $match.Success) {
+            throw "Could not resolve the latest release tag from $latestUrl (HTTP $($response.Status))"
+        }
+        $version = ConvertTo-SkillVersion $match.Groups[1].Value
+    }
+
+    if (-not $archiveUrl) { $archiveUrl = "https://github.com/$repo/archive/refs/tags/v$version.zip" }
+    if (-not $releaseUrl) { $releaseUrl = "https://github.com/$repo/releases/tag/v$version" }
+    return @{
+        Version      = $version
+        ArchiveUrl   = $archiveUrl
+        Sha256       = $sha256
+        MinSupported = $minSupported
+        ReleaseUrl   = $releaseUrl
+    }
+}
+
+function Get-FileSha256 {
+    param([string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Save-ReleaseArchive {
+    param($Release, [string]$Destination)
+    $result = Invoke-UpdateHttpGet -Url $Release.ArchiveUrl -TimeoutSeconds 120
+    if ($result.Status -lt 200 -or $result.Status -ge 300) { throw "Download failed (HTTP $($result.Status))" }
+    [System.IO.File]::WriteAllBytes($Destination, $result.Bytes)
+    if ($Release.Sha256 -and (Get-FileSha256 $Destination) -ne $Release.Sha256) {
+        throw "Downloaded archive checksum does not match the release manifest"
+    }
+}
+
+function Find-ReleaseRoot {
+    param([string]$Extracted)
+    if (Test-Path -LiteralPath (Join-Path $Extracted "SKILL.md") -PathType Leaf) { return $Extracted }
+    foreach ($entry in (Get-ChildItem -LiteralPath $Extracted -Directory)) {
+        if (Test-Path -LiteralPath (Join-Path $entry.FullName "SKILL.md") -PathType Leaf) { return $entry.FullName }
+    }
+    throw "Release archive does not contain SKILL.md"
+}
+
+function Test-ReleaseChecksums {
+    param([string]$Root)
+    $sumsPath = Join-Path $Root "SHA256SUMS.txt"
+    if (-not (Test-Path -LiteralPath $sumsPath -PathType Leaf)) { throw "Release archive does not contain SHA256SUMS.txt" }
+    $verified = 0
+    foreach ($line in (Get-Content -LiteralPath $sumsPath -Encoding UTF8)) {
+        $match = [regex]::Match($line.Trim(), '^([0-9a-fA-F]{64})\s+\*?(.+)$')
+        if (-not $match.Success) { continue }
+        $relative = $match.Groups[2].Value.Replace('\', '/')
+        $target = Join-Path $Root $relative
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw "Release archive is missing $relative" }
+        if ((Get-FileSha256 $target) -ne $match.Groups[1].Value.ToLowerInvariant()) {
+            throw "Checksum mismatch for $relative"
+        }
+        $verified++
+    }
+    if ($verified -eq 0) { throw "SHA256SUMS.txt contains no verifiable entries" }
+    return $verified
+}
+
+function Get-ReleaseFiles {
+    param([string]$Root)
+    $files = [System.Collections.Generic.List[string]]::new()
+    foreach ($file in (Get-ChildItem -LiteralPath $Root -Recurse -File -Force)) {
+        $relative = $file.FullName.Substring($Root.Length).TrimStart([char[]]@('\', '/')).Replace('\', '/')
+        $top = ($relative -split '/', 2)[0]
+        if ($UPDATE_PROTECTED_FILES -contains $relative) { continue }
+        if ($UPDATE_PROTECTED_DIRS -contains $top) { continue }
+        $files.Add($relative)
+    }
+    return @($files | Sort-Object)
+}
+
+function Remove-OldUpdateBackups {
+    param([string]$BackupRoot)
+    if (-not (Test-Path -LiteralPath $BackupRoot)) { return }
+    $directories = @(Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object LastWriteTime -Descending)
+    foreach ($directory in ($directories | Select-Object -Skip 2)) {
+        Remove-Item -LiteralPath $directory.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Copy-ItemWithRetry {
+    param([string]$Source, [string]$Destination, [int]$Attempts = 5)
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        try {
+            Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+            return
+        } catch {
+            if ($attempt -eq $Attempts) { throw }
+            Start-Sleep -Milliseconds (200 * $attempt)
+        }
+    }
+}
+
+function Install-SkillRelease {
+    param([string]$SourceRoot, [string]$Installed, [string]$Latest)
+    $files = Get-ReleaseFiles $SourceRoot
+    if ($files.Count -eq 0) { throw "Release archive contains no installable files" }
+    $stamp = "$(Get-Date -Format 'yyyyMMddHHmmss')-$PID"
+    $backupRoot = Join-Path $SKILL_DIR (Join-Path $UPDATE_BACKUP_DIR "$Installed-to-$Latest-$stamp")
+    $existed = [System.Collections.Generic.List[string]]::new()
+    foreach ($relative in $files) {
+        $destination = Join-Path $SKILL_DIR $relative
+        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+            $existed.Add($relative)
+            $backup = Join-Path $backupRoot $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $backup) | Out-Null
+            Copy-ItemWithRetry -Source $destination -Destination $backup
+        }
+    }
+    try {
+        foreach ($relative in $files) {
+            $source = Join-Path $SourceRoot $relative
+            $destination = Join-Path $SKILL_DIR $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-ItemWithRetry -Source $source -Destination $destination
+        }
+        [void](Test-ReleaseChecksums $SKILL_DIR)
+    } catch {
+        foreach ($relative in $existed) {
+            $backup = Join-Path $backupRoot $relative
+            if (Test-Path -LiteralPath $backup -PathType Leaf) {
+                Copy-ItemWithRetry -Source $backup -Destination (Join-Path $SKILL_DIR $relative)
+            }
+        }
+        foreach ($relative in $files) {
+            if (-not $existed.Contains($relative)) {
+                $partial = Join-Path $SKILL_DIR $relative
+                if (Test-Path -LiteralPath $partial -PathType Leaf) { Remove-Item -LiteralPath $partial -Force }
+            }
+            $temporary = (Join-Path $SKILL_DIR $relative) + ".update-tmp"
+            if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
+        }
+        throw
+    }
+    Remove-OldUpdateBackups (Split-Path -Parent $backupRoot)
+    return $backupRoot
+}
+
+function Invoke-SkillUpdate {
+    param([bool]$Check, [bool]$Json, [string]$TargetVersion, [bool]$Force)
+
+    $installed = Get-SkillVersion (Join-Path $SKILL_DIR "SKILL.md")
+    if (-not $installed) { $installed = $CLIENT_HEADER.Split("/")[1] }
+
+    $release = $null
+    try {
+        $release = Resolve-SkillRelease -TargetVersion $TargetVersion
+    } catch {
+        $message = $_.Exception.Message
+        if ($Json) {
+            Write-Output (@{ ok = $false; command = "update"; error = $message } | ConvertTo-Json -Compress)
+        } else {
+            Write-Error "Update failed: $message"
+        }
+        exit 1
+    }
+
+    $latest = $release.Version
+    $comparison = Compare-SkillVersions $installed $latest
+    $updateAvailable = $comparison -lt 0
+    $required = ($release.MinSupported -ne "") -and ((Compare-SkillVersions $installed $release.MinSupported) -lt 0)
+
+    if ($Check) {
+        if ($Json) {
+            Write-Output (@{
+                ok               = $true
+                command          = "update"
+                installed        = $installed
+                latest           = $latest
+                update_available = $updateAvailable
+                required         = $required
+                release_url      = $release.ReleaseUrl
+            } | ConvertTo-Json -Compress)
+        } else {
+            $status = "up to date"
+            if ($required) { $status = "update required" }
+            elseif ($updateAvailable) { $status = "update available" }
+            $lines = @(
+                "## AnySearch Skill Update",
+                "",
+                "- Installed: v$installed",
+                "- Latest: v$latest",
+                "- Status: $status",
+                "- Required: $(if ($required) { 'yes' } else { 'no' })"
+            )
+            if ($required -and $release.MinSupported) { $lines += "- Server minimum: v$($release.MinSupported)" }
+            if ($updateAvailable -or $required) {
+                $lines += ""
+                $lines += "Run the skill's ``update`` command to install the latest release."
+            }
+            Write-Output ($lines -join "`n")
+        }
+        if ($updateAvailable -or $required) { exit $UPDATE_EXIT_AVAILABLE }
+        exit 0
+    }
+
+    if (-not $updateAvailable -and -not $required -and -not $Force -and -not $TargetVersion) {
+        if ($Json) {
+            Write-Output (@{
+                ok = $true; command = "update"; installed = $installed; latest = $latest
+                updated = $false; up_to_date = $true; release_url = $release.ReleaseUrl
+            } | ConvertTo-Json -Compress)
+        } else {
+            Write-Output "AnySearch skill is already up to date (v$installed)."
+        }
+        exit 0
+    }
+
+    if ($comparison -gt 0 -and -not $TargetVersion -and -not $Force) {
+        $message = "Refusing to downgrade from v$installed to v$latest; pass --version or --force to override"
+        if ($Json) {
+            Write-Output (@{ ok = $false; command = "update"; error = $message } | ConvertTo-Json -Compress)
+        } else {
+            Write-Error "Update failed: $message"
+        }
+        exit 1
+    }
+
+    $workdir = Join-Path ([System.IO.Path]::GetTempPath()) ("anysearch-update-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $workdir | Out-Null
+    $backupRoot = ""
+    $failure = ""
+    try {
+        $archive = Join-Path $workdir "release.zip"
+        Save-ReleaseArchive -Release $release -Destination $archive
+        $extracted = Join-Path $workdir "release"
+        New-Item -ItemType Directory -Force -Path $extracted | Out-Null
+        Expand-Archive -LiteralPath $archive -DestinationPath $extracted -Force
+        $root = Find-ReleaseRoot $extracted
+        $packaged = ConvertTo-SkillVersion (Get-SkillVersion (Join-Path $root "SKILL.md"))
+        if ($packaged -ne $latest) { throw "Release archive version v$packaged does not match v$latest" }
+        [void](Test-ReleaseChecksums $root)
+        $backupRoot = Install-SkillRelease -SourceRoot $root -Installed $installed -Latest $latest
+    } catch {
+        $failure = $_.Exception.Message
+    } finally {
+        Remove-Item -LiteralPath $workdir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    if ($failure) {
+        if ($Json) {
+            Write-Output (@{ ok = $false; command = "update"; error = $failure } | ConvertTo-Json -Compress)
+        } else {
+            Write-Error "Update failed: $failure"
+        }
+        exit 1
+    }
+
+    if ($Json) {
+        Write-Output (@{
+            ok = $true; command = "update"; installed = $installed; latest = $latest
+            updated = $true; from = $installed; to = $latest; backup = $backupRoot; restart_required = $true
+        } | ConvertTo-Json -Compress)
+    } else {
+        Write-Output (@(
+            "## AnySearch Skill Update",
+            "",
+            "- Installed: v$installed",
+            "- Updated to: v$latest",
+            "- Backup: $backupRoot",
+            "",
+            "The skill was updated. Re-read SKILL.md (or run ``doc``) before continuing."
+        ) -join "`n")
+    }
 }
 
 # BEGIN GENERATED:DOC_SPEC
@@ -755,6 +1227,36 @@ switch ($command) {
             SharedMaxResults = $batchMaxResults
             ApiKey         = $apiKey
         }
+    }
+
+    "update" {
+        $check = $false
+        $jsonOut = $false
+        $targetVersion = ""
+        $force = $false
+
+        $i = 0
+        while ($i -lt $rest.Count) {
+            switch ($rest[$i]) {
+                "--check"   { $check = $true; $i++ }
+                "--json"    { $jsonOut = $true; $i++ }
+                "--force"   { $force = $true; $i++ }
+                "--version" { $targetVersion = $rest[$i+1]; $i += 2 }
+                "--help"    {
+                    Write-Output "Usage: powershell -ExecutionPolicy Bypass -File scripts/anysearch_cli.ps1 update [--check] [--json] [--version X.Y.Z] [--force]"
+                    Write-Output "Exit codes: 0 = up to date/updated, 5 = update available (--check), 1 = error."
+                    exit 0
+                }
+                "-h"        {
+                    Write-Output "Usage: powershell -ExecutionPolicy Bypass -File scripts/anysearch_cli.ps1 update [--check] [--json] [--version X.Y.Z] [--force]"
+                    Write-Output "Exit codes: 0 = up to date/updated, 5 = update available (--check), 1 = error."
+                    exit 0
+                }
+                default     { Write-Error "Unknown flag: $($rest[$i])"; exit 1 }
+            }
+        }
+
+        Invoke-SkillUpdate -Check $check -Json $jsonOut -TargetVersion $targetVersion -Force $force
     }
 
     "doc" {

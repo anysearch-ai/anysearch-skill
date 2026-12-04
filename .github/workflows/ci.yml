@@ -22,6 +22,11 @@ jobs:
       - name: Verify generated files match SKILL.md (CLIs, SHA256SUMS, README version refs)
         run: python scripts/generate.py --check
 
+      - name: Build CDN release artifacts and dry-run the publisher
+        run: |
+          python scripts/build_release.py --out dist
+          python scripts/publish_cdn.py --dist dist --dry-run
+
       - name: Ensure jq is available (bash CLI dependency)
         run: jq --version || (sudo apt-get update && sudo apt-get install -y jq)
 

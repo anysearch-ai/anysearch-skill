@@ -64,7 +64,6 @@ Both queries hit installation/authentication/configuration docs and returned in 
 
 （正文节选，已截断）
 - API Key：可选但强烈建议；无 Key 可匿名访问，速率与配额较低。
-- 注册：一次调用、真实邮箱、无需验证码。
 - 配置：`.env` 写入 `ANYSEARCH_API_KEY=`。
 - 优先级：`--api_key` > `.env` > 环境变量 > 匿名。
 ````
@@ -92,7 +91,6 @@ request_id: <request_id>
 
 （正文节选，已截断）
 - API key: optional but strongly recommended; anonymous access works with lower rate limits and quota.
-- Registration: single call, real email, no verification code.
 - Config: `ANYSEARCH_API_KEY=` in `.env`.
 - Precedence: `--api_key` CLI flag > `.env` > env var > anonymous.
 ````
@@ -114,7 +112,6 @@ This example covers `batch_search` and `extract`.
   |---|---|---|---|
   | Is a key required? | Optional but strongly recommended | optional but strongly recommended | Yes |
   | Usable without a key? | Anonymous access to all search features, lower rate/quota | anonymous access, lower rate limits and quota | Yes |
-  | Registration method | Single call, real email, no verification code | single call, real email, no verification code | Yes |
   | Key storage | `ANYSEARCH_API_KEY=` in `.env` | `ANYSEARCH_API_KEY=` in `.env` | Yes |
   | Precedence | `--api_key` > `.env` > env var > anonymous | `--api_key` CLI flag > `.env` > env var > anonymous | Yes |
 
