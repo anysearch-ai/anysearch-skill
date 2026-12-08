@@ -289,7 +289,7 @@ def copy_skill(destination):
     (destination / "runtime.conf").write_text("Runtime: Sentinel\nCommand: sentinel\n", encoding="utf-8")
 
 
-def build_release_zip(destination, version, corrupt=False):
+def build_release_zip(destination, version, corrupt=False, extra_entries=None, symlink_entries=None):
     """Build a GitHub-shaped release archive whose SHA256SUMS matches its scripts."""
     prefix = f"anysearch-skill-{version}"
     current_version = EXPECTED_CLIENT_HEADER.split("/", 1)[1]
@@ -315,10 +315,18 @@ def build_release_zip(destination, version, corrupt=False):
 
     entries[f"{prefix}/SHA256SUMS.txt"] = ("\n".join(sums) + "\n").encode("utf-8")
     entries[f"{prefix}/.env"] = b"ANYSEARCH_API_KEY=from_release\n"
+    entries[f"{prefix}/install.sh"] = b"#!/bin/sh\nexit 1\n"
+    if extra_entries:
+        entries.update(extra_entries)
 
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(entries):
             archive.writestr(name, entries[name])
+        for name, target in (symlink_entries or {}).items():
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, target)
 
 
 def test_update(name, base_url, work_root):
@@ -384,6 +392,11 @@ def test_update(name, base_url, work_root):
         f"{name}: CLI scripts were not replaced",
         result,
     )
+    require(
+        not (skill_dir / "install.sh").exists(),
+        f"{name}: an unexpected release file was installed",
+        result,
+    )
 
     result = run(update_command, ["update", "--check", "--json"], base_url, env, skill_dir)
     require(result.returncode == 0, f"{name}: update --check should exit 0 when current", result)
@@ -425,6 +438,60 @@ def test_update(name, base_url, work_root):
     )
     payload = json.loads(result.stdout.strip())
     require(payload.get("ok") is False, f"{name}: corrupt release did not return ok=false", result)
+
+
+def test_update_rejects_unsafe(name, base_url, work_root):
+    """Traversal and symlink entries must be rejected before install."""
+    # Resolve the runtime command against the copied skill dir below.
+    for kind in ("traversal", "symlink"):
+        skill_dir = work_root / f"{name}-unsafe-{kind}"
+        copy_skill(skill_dir)
+        release_zip = work_root / f"{name}-unsafe-{kind}.zip"
+        if kind == "traversal":
+            build_release_zip(release_zip, FAKE_RELEASE_VERSION, extra_entries={"../evil.txt": b"escaped"})
+        else:
+            build_release_zip(
+                release_zip,
+                FAKE_RELEASE_VERSION,
+                symlink_entries={f"anysearch-skill-{FAKE_RELEASE_VERSION}/scripts/link": "../../evil"},
+            )
+        STATE.reset()
+        STATE.release_zip = release_zip.read_bytes()
+        STATE.release_manifest = {
+            "version": FAKE_RELEASE_VERSION,
+            "archive_url": f"{base_url}/update/release.zip",
+            "min_supported": "8.0.0",
+            "release_url": "https://example.com/releases/9.9.9",
+        }
+        env = {
+            "ANYSEARCH_SKILL_RELEASE_URL": f"{base_url}/update/manifest.json",
+            "ANYSEARCH_SKILL_UPDATE_INSECURE": "1",
+        }
+        command = runtimes(name, skill_dir / "scripts")[name]
+        result = run(command, ["update", "--json"], base_url, env, skill_dir)
+        require(result.returncode != 0, f"{name}: {kind} archive was accepted", result)
+        require(
+            not (skill_dir / "scripts" / "link").exists(),
+            f"{name}: symlink entry was installed",
+            result,
+        )
+
+
+def test_publish_retry():
+    """publish_cdn retry must fail when verify() returns False."""
+    import publish_cdn
+
+    original_sleep = publish_cdn.time.sleep
+    publish_cdn.time.sleep = lambda _seconds: None
+    try:
+        try:
+            publish_cdn.retry("verify-check", lambda: None, lambda: False, attempts=1)
+        except SystemExit as error:
+            require(error.code == 1, "publish retry returned the wrong exit code")
+        else:
+            raise AssertionError("publish retry accepted a failed verification")
+    finally:
+        publish_cdn.time.sleep = original_sleep
 
 
 def test_runtime(name, command, base_url):
@@ -532,6 +599,11 @@ def main():
         print("PASS manifest-default")
     except Exception as error:
         raise SystemExit(f"FAIL manifest-default: {error}")
+    try:
+        test_publish_retry()
+        print("PASS publish-retry")
+    except Exception as error:
+        raise SystemExit(f"FAIL publish-retry: {error}")
     selected = runtimes(args.runtime)
     if not selected:
         raise SystemExit("No requested runtime is available")
@@ -546,6 +618,7 @@ def main():
             try:
                 test_runtime(name, command, base_url)
                 test_update(name, base_url, work_root)
+                test_update_rejects_unsafe(name, base_url, work_root)
                 print(f"PASS {name}")
             except Exception as error:
                 failures.append((name, error))

@@ -594,6 +594,20 @@ $UPDATE_DEFAULT_REPO = "anysearch-ai/anysearch-skill"
 $UPDATE_BACKUP_DIR = ".update-backup"
 $UPDATE_PROTECTED_FILES = @(".env", "runtime.conf")
 $UPDATE_PROTECTED_DIRS = @(".git", ".update-backup", "__pycache__", ".idea")
+$UPDATE_ALLOWED_FILES = @(
+    "SKILL.md",
+    "SHA256SUMS.txt",
+    "requirements.txt",
+    ".env.example",
+    "LICENSE",
+    "NOTICE",
+    "scripts/anysearch_cli.py",
+    "scripts/anysearch_cli.js",
+    "scripts/anysearch_cli.ps1",
+    "scripts/anysearch_cli.sh",
+    "scripts/shared/constants.json",
+    "scripts/shared/doc_spec.md"
+)
 $UPDATE_EXIT_AVAILABLE = 5
 
 function Get-SkillVersion {
@@ -833,6 +847,7 @@ function Get-ReleaseFiles {
         $top = ($relative -split '/', 2)[0]
         if ($UPDATE_PROTECTED_FILES -contains $relative) { continue }
         if ($UPDATE_PROTECTED_DIRS -contains $top) { continue }
+        if (-not ($UPDATE_ALLOWED_FILES -contains $relative)) { continue }
         $files.Add($relative)
     }
     return @($files | Sort-Object)
@@ -857,6 +872,25 @@ function Copy-ItemWithRetry {
             if ($attempt -eq $Attempts) { throw }
             Start-Sleep -Milliseconds (200 * $attempt)
         }
+    }
+}
+
+function Test-ReleaseArchiveSafety {
+    param([string]$Archive)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            if ($name.StartsWith('/') -or $name -match '^[A-Za-z]:' -or (($name -split '/') -contains '..') -or $name.Contains([char]0)) {
+                throw "Unsafe path in release archive: $($entry.FullName)"
+            }
+            $mode = ($entry.ExternalAttributes -shr 16) -band 0xF000
+            if ($mode -eq 0xA000) { throw "Release archive contains a symlink: $($entry.FullName)" }
+        }
+    } finally {
+        $zip.Dispose()
     }
 }
 
@@ -992,6 +1026,7 @@ function Invoke-SkillUpdate {
     try {
         $archive = Join-Path $workdir "release.zip"
         Save-ReleaseArchive -Release $release -Destination $archive
+        Test-ReleaseArchiveSafety $archive
         $extracted = Join-Path $workdir "release"
         New-Item -ItemType Directory -Force -Path $extracted | Out-Null
         Expand-Archive -LiteralPath $archive -DestinationPath $extracted -Force
