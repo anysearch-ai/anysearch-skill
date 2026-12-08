@@ -451,6 +451,20 @@ const UPDATE_DEFAULT_REPO = "anysearch-ai/anysearch-skill";
 const UPDATE_BACKUP_DIR = ".update-backup";
 const UPDATE_PROTECTED_FILES = new Set([".env", "runtime.conf"]);
 const UPDATE_PROTECTED_DIRS = new Set([".git", ".update-backup", "__pycache__", ".idea"]);
+const UPDATE_ALLOWED_FILES = new Set([
+  "SKILL.md",
+  "SHA256SUMS.txt",
+  "requirements.txt",
+  ".env.example",
+  "LICENSE",
+  "NOTICE",
+  "scripts/anysearch_cli.py",
+  "scripts/anysearch_cli.js",
+  "scripts/anysearch_cli.ps1",
+  "scripts/anysearch_cli.sh",
+  "scripts/shared/constants.json",
+  "scripts/shared/doc_spec.md",
+]);
 const UPDATE_EXIT_AVAILABLE = 5;
 
 function readSkillVersion(file) {
@@ -648,6 +662,57 @@ async function downloadRelease(release, destination) {
   }
 }
 
+function zipEntries(zipPath) {
+  const data = fs.readFileSync(zipPath);
+  if (data.length < 22) throw new Error("Release archive is not a valid ZIP");
+  const min = Math.max(0, data.length - 22 - 0xFFFF);
+  let eocd = -1;
+  for (let offset = data.length - 22; offset >= min; offset -= 1) {
+    if (data.readUInt32LE(offset) === 0x06054b50) { eocd = offset; break; }
+  }
+  if (eocd < 0) throw new Error("Release archive is not a valid ZIP");
+  const count = data.readUInt16LE(eocd + 10);
+  const cdOffset = data.readUInt32LE(eocd + 16);
+  if (count === 0xFFFF || cdOffset === 0xFFFFFFFF) {
+    throw new Error("ZIP64 release archives are not supported");
+  }
+  let offset = cdOffset;
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > data.length || data.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error("Release archive has an invalid central directory");
+    }
+    const flags = data.readUInt16LE(offset + 8);
+    const nameLength = data.readUInt16LE(offset + 28);
+    const extraLength = data.readUInt16LE(offset + 30);
+    const commentLength = data.readUInt16LE(offset + 32);
+    const externalAttributes = data.readUInt32LE(offset + 38);
+    const nameStart = offset + 46;
+    const nameEnd = nameStart + nameLength;
+    if (nameEnd > data.length) throw new Error("Release archive has an invalid file name");
+    const name = data.subarray(nameStart, nameEnd).toString((flags & 0x800) ? "utf8" : "latin1");
+    entries.push({ name, externalAttributes });
+    offset = nameEnd + extraLength + commentLength;
+  }
+  return entries;
+}
+
+function validateZipArchive(zipPath) {
+  for (const entry of zipEntries(zipPath)) {
+    const name = String(entry.name || "").replace(/\\/g, "/");
+    if (!name || name.startsWith("/") || /^[A-Za-z]:/.test(name) || name.includes("\0")) {
+      throw new Error(`Unsafe path in release archive: ${entry.name}`);
+    }
+    if (name.split("/").includes("..")) {
+      throw new Error(`Unsafe path in release archive: ${entry.name}`);
+    }
+    const mode = (entry.externalAttributes >>> 16) & 0xF000;
+    if (mode === 0xA000) {
+      throw new Error(`Release archive contains a symlink: ${entry.name}`);
+    }
+  }
+}
+
 function extractZip(zipPath, destination) {
   const quote = (value) => `'${value.replace(/'/g, "''")}'`;
   const attempts = process.platform === "win32"
@@ -718,6 +783,7 @@ function walkReleaseFiles(root, current = root, output = []) {
       const relative = path.relative(root, full).split(path.sep).join("/");
       if (UPDATE_PROTECTED_FILES.has(relative)) continue;
       if (UPDATE_PROTECTED_DIRS.has(relative.split("/")[0])) continue;
+      if (!UPDATE_ALLOWED_FILES.has(relative)) continue;
       output.push(relative);
     }
   }
@@ -882,6 +948,7 @@ async function cmdUpdate(opts) {
   try {
     const archive = path.join(workdir, "release.zip");
     await downloadRelease(release, archive);
+    validateZipArchive(archive);
     const extracted = path.join(workdir, "release");
     fs.mkdirSync(extracted);
     extractZip(archive, extracted);
