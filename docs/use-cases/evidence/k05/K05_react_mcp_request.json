@@ -1,0 +1,9 @@
+{
+  "query": "managing state useState useReducer context",
+  "domain": "code",
+  "sub_domain": "code.doc",
+  "sub_domain_params": {
+    "library": "react"
+  },
+  "max_results": 5
+}

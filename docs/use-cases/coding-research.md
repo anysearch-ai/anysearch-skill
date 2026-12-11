@@ -143,6 +143,85 @@ The server negotiates `protocolVersion` to `2025-11-25` and declares the `tools`
 
 This example covers `search` and `extract`, and completed a real `initialize` and `tools/list` handshake and tool discovery via an MCP client.
 
+<a id="framework-docs"></a>
+
+## Framework Official Documentation: React vs. Vue State Management
+
+**Question**: How do the official React and Vue docs explain "component state management"? How do you handle local state, cross-component sharing, and global state? Where are the original sources?
+
+### Query 1: React
+
+```json
+{
+  "query": "managing state useState useReducer context",
+  "domain": "code",
+  "sub_domain": "code.doc",
+  "sub_domain_params": { "library": "react" },
+  "max_results": 5
+}
+```
+
+- request_id: `1652884174b84d79a2b95aa6cb290867`, 5 results, 654ms
+- 2 official source files (same commit `2e6dca162985d438d7a834b339d89177cf0a92b9`):
+  - `useReducer` — `src/content/reference/react/useReducer.md`
+  - `scaling-up-with-reducer-and-context` — `src/content/learn/scaling-up-with-reducer-and-context.md`
+- The other 3 results are third-party notes/repositories and cannot be used as official evidence
+
+### Query 2: Vue
+
+```json
+{
+  "query": "state management ref reactive pinia",
+  "domain": "code",
+  "sub_domain": "code.doc",
+  "sub_domain_params": { "library": "vue" },
+  "max_results": 5
+}
+```
+
+- request_id: `b7b64bc2196a484c8f400af592bdabc1`, 5 results, 1813ms
+- 1 official source file (commit `f66b5825d64a722ea6abc6eaae9974aa09c0c109`):
+  - `State Management` — `src/guide/scaling-up/state-management.md`
+- The other 4 results are third-party articles/examples
+
+> This query found official docs and also returned third-party material. Verify each source when answering.
+
+### Official sources
+
+**React**
+
+- https://react.dev/learn/managing-state
+- https://react.dev/reference/react/useReducer
+- https://react.dev/learn/scaling-up-with-reducer-and-context
+
+**Vue**
+
+- https://vuejs.org/guide/scaling-up/state-management.html
+
+### Comparison
+
+| Dimension | React | Vue |
+|---|---|---|
+| Local state | `useState` | `ref` / `reactive` |
+| Update model | Immutable updates via setter | Mutate the reactive object directly (`count.value++`) |
+| Cross-component sharing | Lift to a common parent + props | Lift to a common parent + props / emits |
+| Complex state logic | `useReducer` | Composables / Pinia actions |
+| Avoid prop drilling | Context | `provide/inject` |
+| Global state | Common: Context + reducer / external state library | Common: global singleton / Pinia (Vuex maintenance mode) |
+
+### Direct answer
+
+- Both have local component state, lifting state, and cross-component sharing;
+- React uses setters for immutable updates, `useReducer` for complex logic, and Context across layers;
+- Vue mutates reactive objects directly, uses `provide/inject` across layers, and global singletons or Pinia at larger scale;
+- Global state is not a built-in store for either: React relies on Context + reducer or an external library, Vue on a singleton store or Pinia.
+
+### Raw records
+
+- React: `evidence/k05/K05_react_mcp_request.json`, `evidence/k05/K05_react_mcp_response.txt`
+- Vue: `evidence/k05/K05_vue_mcp_request.json`, `evidence/k05/K05_vue_mcp_response.txt`
+- Official source excerpt: `evidence/k05/官方来源摘录.md`
+
 ## Notes
 
 - **Delivery template**: Claim | Source URL | Original text supporting the claim | Verification date | Limits
