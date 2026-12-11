@@ -21,7 +21,9 @@
 | 中英文交叉检索       | 分别构造中英文查询 → 对比来源      | 一致信息、冲突信息和语言覆盖限制     |
 | 研究公司或竞品       | 确认主体 → 查业务与产品 → 对照证据 | 企业资料、产品差异、验证日期和未知项 |
 
-> 六个任务页见 [`docs/use-cases/`](./docs/use-cases/)，并基于真实调用记录；各页标注了来源、限制与未确认项。
+> 以上六个任务页见 [`docs/use-cases/`](./docs/use-cases/)，并基于真实调用记录。
+> - [查 API 参数与 SDK 示例](./docs/use-cases/api-sdk-lookup.md) — 用 GitHub API 创建 Issue，并核对 Octokit 的调用写法与官方原文。
+> - [Agent 找 GitHub 实现](./docs/use-cases/agent-github-implementation.md) — 从代码特征找到真实实现文件，再按固定 commit 核对源码。
 
 ## Skill、CLI 与服务端的关系
 

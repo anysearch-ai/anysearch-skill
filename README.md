@@ -21,7 +21,9 @@ The table below lists common tasks and the recommended flow. Each entry maps to 
 | Cross-language (Chinese/English) search | Build Chinese and English queries separately → compare sources | Consistent info, conflicts, and language coverage gaps |
 | Research a company or competitor     | Confirm the entity → check business and products → compare evidence | Company profile, product differences, verification date, unknowns |
 
-> The six task pages live in [`docs/use-cases/`](./docs/use-cases/) and are based on real call records; each page notes its sources, limits, and unconfirmed items.
+> The six task pages above live in [`docs/use-cases/`](./docs/use-cases/) and are based on real call records.
+> - [Look up API parameters and SDK examples](./docs/use-cases/api-sdk-lookup.md) — Create a GitHub issue with the REST API and verify the Octokit call shape against the official docs.
+> - [Agent finds a GitHub implementation](./docs/use-cases/agent-github-implementation.md) — Locate a real implementation by code features, then verify the source at a pinned commit.
 
 ## Relationship Between Skill, CLI, and Server
 
