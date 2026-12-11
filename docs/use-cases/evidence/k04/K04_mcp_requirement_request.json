@@ -1,0 +1,10 @@
+{
+  "query": "Python HTTP request retry exponential backoff 502",
+  "domain": "code",
+  "sub_domain": "code.snippet",
+  "sub_domain_params": {
+    "repo": "firecrawl/firecrawl",
+    "lang": "python"
+  },
+  "max_results": 5
+}

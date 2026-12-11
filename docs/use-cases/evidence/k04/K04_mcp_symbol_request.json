@@ -1,0 +1,10 @@
+{
+  "query": "backoff_factor 502 max_retries",
+  "domain": "code",
+  "sub_domain": "code.snippet",
+  "sub_domain_params": {
+    "repo": "firecrawl/firecrawl",
+    "lang": "python"
+  },
+  "max_results": 5
+}

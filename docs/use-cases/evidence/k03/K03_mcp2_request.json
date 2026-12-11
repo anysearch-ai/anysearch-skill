@@ -1,0 +1,6 @@
+{
+  "query": "Create an issue POST /repos/{owner}/{repo}/issues title body labels assignees",
+  "domain": "code",
+  "sub_domain": "code.doc",
+  "max_results": 5
+}
