@@ -1,0 +1,9 @@
+{
+  "query": "state management ref reactive pinia",
+  "domain": "code",
+  "sub_domain": "code.doc",
+  "sub_domain_params": {
+    "library": "vue"
+  },
+  "max_results": 5
+}

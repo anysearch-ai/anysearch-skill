@@ -1,0 +1,11 @@
+{
+  "query": "Retry backoff_factor time.sleep exponential backoff",
+  "domain": "code",
+  "sub_domain": "code.snippet",
+  "sub_domain_params": {
+    "repo": "firecrawl/firecrawl",
+    "path": "apps/python-sdk/firecrawl/v2/utils/http_client.py",
+    "lang": "python"
+  },
+  "max_results": 3
+}
