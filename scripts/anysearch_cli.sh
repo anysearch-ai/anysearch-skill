@@ -686,6 +686,15 @@ _update_is_protected() {
   return 1
 }
 
+_update_is_allowed() {
+  case "$1" in
+    SKILL.md|SHA256SUMS.txt|requirements.txt|.env.example|LICENSE|NOTICE) return 0 ;;
+    scripts/anysearch_cli.py|scripts/anysearch_cli.js|scripts/anysearch_cli.ps1|scripts/anysearch_cli.sh) return 0 ;;
+    scripts/shared/constants.json|scripts/shared/doc_spec.md) return 0 ;;
+  esac
+  return 1
+}
+
 _update_fetch_manifest() {
   local url="$1"
   local timeout="${2:-10}"
@@ -817,6 +826,69 @@ _update_verify_checksums() {
   return 0
 }
 
+_update_validate_zip() {
+  local archive="$1"
+  local py=""
+  local name
+  if command -v python3 >/dev/null 2>&1; then
+    py=python3
+  elif command -v python >/dev/null 2>&1; then
+    py=python
+  fi
+  if [[ -n "$py" ]]; then
+    "$py" - "$archive" <<'PY'
+import stat
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as bundle:
+    for info in bundle.infolist():
+        name = info.filename.replace("\\", "/")
+        if (
+            not name
+            or name.startswith("/")
+            or (len(name) > 1 and name[1] == ":" and name[0].isalpha())
+            or ".." in name.split("/")
+        ):
+            raise SystemExit(f"unsafe path in release archive: {info.filename}")
+        mode = (info.external_attr >> 16) & 0xFFFF
+        if stat.S_ISLNK(mode):
+            raise SystemExit(f"release archive contains a symlink: {info.filename}")
+PY
+    return $?
+  fi
+  if command -v unzip >/dev/null 2>&1; then
+    while IFS= read -r name; do
+      name="${name//\\//}"
+      if [[ -z "$name" || "$name" == /* || "$name" == [A-Za-z]:* || "/$name/" == *"/../"* ]]; then
+        echo "Update failed: unsafe path in release archive: $name" >&2
+        return 1
+      fi
+    done < <(unzip -Z -1 "$archive" 2>/dev/null | tr -d '\r')
+    if unzip -Z -l "$archive" 2>/dev/null | awk 'substr($0,1,1)=="l" {found=1} END {exit found?0:1}'; then
+      echo "Update failed: release archive contains a symlink" >&2
+      return 1
+    fi
+    return 0
+  fi
+  if command -v tar >/dev/null 2>&1; then
+    while IFS= read -r name; do
+      name="${name//\\//}"
+      if [[ -z "$name" || "$name" == /* || "$name" == [A-Za-z]:* || "/$name/" == *"/../"* ]]; then
+        echo "Update failed: unsafe path in release archive: $name" >&2
+        return 1
+      fi
+    done < <(tar -tf "$archive" 2>/dev/null | tr -d '\r')
+    if tar -tvf "$archive" 2>/dev/null | awk 'substr($0,1,1)=="l" {found=1} END {exit found?0:1}'; then
+      echo "Update failed: release archive contains a symlink" >&2
+      return 1
+    fi
+    return 0
+  fi
+  echo "Update failed: cannot inspect the release archive" >&2
+  return 1
+}
+
 _update_extract_zip() {
   local archive="$1"
   local destination="$2"
@@ -865,9 +937,11 @@ _update_release_file_list() {
   local root="$1"
   local output="$2"
   local relative
-  ( cd "$root" && find . -type f -print ) | sed 's|^\./||' | while IFS= read -r relative; do
-    _update_is_protected "$relative" || printf '%s\n' "$relative"
-  done > "$output"
+  while IFS= read -r relative; do
+    _update_is_protected "$relative" && continue
+    _update_is_allowed "$relative" || continue
+    printf '%s\n' "$relative"
+  done < <(cd "$root" && find . -type f -print | sed 's|^\./||') > "$output"
 }
 
 _update_prune_backups() {
@@ -1093,6 +1167,13 @@ _cmd_update() {
   if ! _update_download "$RELEASE_ARCHIVE" "$archive"; then
     if (( as_json )); then
       jq -n --arg error "download failed" '{ok:false,command:"update",error:$error}'
+    fi
+    rm -rf -- "$workdir"
+    return 1
+  fi
+  if ! _update_validate_zip "$archive"; then
+    if (( as_json )); then
+      jq -n --arg error "release archive validation failed" '{ok:false,command:"update",error:$error}'
     fi
     rm -rf -- "$workdir"
     return 1

@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -528,6 +529,20 @@ DEFAULT_UPDATE_REPO = "anysearch-ai/anysearch-skill"
 UPDATE_BACKUP_DIR = ".update-backup"
 UPDATE_PROTECTED_FILES = {".env", "runtime.conf"}
 UPDATE_PROTECTED_DIRS = {".git", ".update-backup", "__pycache__", ".idea"}
+UPDATE_ALLOWED_FILES = {
+    "SKILL.md",
+    "SHA256SUMS.txt",
+    "requirements.txt",
+    ".env.example",
+    "LICENSE",
+    "NOTICE",
+    "scripts/anysearch_cli.py",
+    "scripts/anysearch_cli.js",
+    "scripts/anysearch_cli.ps1",
+    "scripts/anysearch_cli.sh",
+    "scripts/shared/constants.json",
+    "scripts/shared/doc_spec.md",
+}
 UPDATE_EXIT_AVAILABLE = 5
 
 
@@ -674,6 +689,9 @@ def _extract_release(archive, destination):
         for info in bundle.infolist():
             if info.is_dir():
                 continue
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"Release archive contains a symlink: {info.filename}")
             normalized = os.path.normpath(info.filename)
             target = os.path.abspath(os.path.join(destination, normalized))
             if os.path.isabs(normalized) or normalized == ".." or not target.startswith(os.path.abspath(destination) + os.sep):
@@ -681,9 +699,9 @@ def _extract_release(archive, destination):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with bundle.open(info) as source, open(target, "wb") as handle:
                 shutil.copyfileobj(source, handle)
-            mode = (info.external_attr >> 16) & 0o777
-            if mode:
-                os.chmod(target, mode)
+            permissions = mode & 0o777
+            if permissions:
+                os.chmod(target, permissions)
 
 
 def _find_release_root(extracted):
@@ -735,6 +753,8 @@ def _release_files(root):
             if relative in UPDATE_PROTECTED_FILES:
                 continue
             if relative.split("/", 1)[0] in UPDATE_PROTECTED_DIRS:
+                continue
+            if relative not in UPDATE_ALLOWED_FILES:
                 continue
             yield relative
 
