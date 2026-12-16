@@ -154,7 +154,8 @@ function Format-SearchResponse {
         $title = if ($item["title"]) { $item["title"] } else { "(Untitled)" }
         $lines.Add("### $($i + 1). $title")
         if ($item["url"]) { $lines.Add("- **URL**: $($item['url'])") }
-        if ($item["published_at"]) { $lines.Add("- **Published**: $($item['published_at'])") }
+        $publishedAt = $item["published_at"]
+        if ($publishedAt -and ([string]$publishedAt).Trim().ToLowerInvariant() -ne "unknown") { $lines.Add("- **Published**: $publishedAt") }
         $description = if ($item["content"]) { $item["content"] } else { $item["snippet"] }
         if ($description) { $lines.Add("- $description") }
         $lines.Add("")

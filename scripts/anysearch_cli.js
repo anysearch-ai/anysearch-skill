@@ -128,11 +128,16 @@ function formatSearchResponse(envelope) {
   const results = data.results || [];
   const metadata = data.metadata || {};
   if (!results.length) return "No relevant results found.";
-  const lines = [`## Search Results (${metadata.total_results ?? results.length} results, ${metadata.search_time_ms ?? 0}ms)`, ""];
+  const totalResults = metadata.total_results != null ? metadata.total_results : results.length;
+  const searchTimeMs = metadata.search_time_ms != null ? metadata.search_time_ms : 0;
+  const lines = [`## Search Results (${totalResults} results, ${searchTimeMs}ms)`, ""];
   results.forEach((result, index) => {
     lines.push(`### ${index + 1}. ${result.title || "(Untitled)"}`);
     if (result.url) lines.push(`- **URL**: ${result.url}`);
-    if (result.published_at) lines.push(`- **Published**: ${result.published_at}`);
+    const publishedAt = result.published_at;
+    if (publishedAt && String(publishedAt).trim().toLowerCase() !== "unknown") {
+      lines.push(`- **Published**: ${publishedAt}`);
+    }
     const description = result.content || result.snippet;
     if (description) lines.push(`- ${description}`);
     lines.push("");
@@ -183,7 +188,7 @@ function normalizeSearchItem(item) {
   const normalized = { query: item.query };
   const tag = item.tag || item.sub_domain;
   if (tag) normalized.tag = tag;
-  let params = Object.hasOwn(item, "params") ? item.params : item.sub_domain_params;
+  let params = Object.prototype.hasOwnProperty.call(item, "params") ? item.params : item.sub_domain_params;
   if (typeof params === "string") params = parseSubDomainParams(params);
   if (params) normalized.params = params;
   for (const key of ["zone", "language"]) if (item[key]) normalized[key] = item[key];

@@ -161,7 +161,7 @@ def _format_search_response(envelope: dict) -> str:
         if result.get("url"):
             lines.append(f"- **URL**: {result['url']}")
         published_at = result.get("published_at")
-        if published_at:
+        if published_at and str(published_at).strip().lower() != "unknown":
             lines.append(f"- **Published**: {published_at}")
         description = result.get("content") or result.get("snippet")
         if description:

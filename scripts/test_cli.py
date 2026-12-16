@@ -204,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
                                 {
                                     "title": f"Result {query}",
                                     "url": f"https://example.com/{query}",
-                                    "published_at": "2025-03-14T09:30:00Z",
+                                    "published_at": " Unknown " if query == "unknown-date" else "2025-03-14T09:30:00Z",
                                     "content": f"Content {query}",
                                 }
                             ],
@@ -446,6 +446,11 @@ def test_runtime(name, command, base_url):
     require(request["body"].get("max_results") == 10, f"{name}: REST max_results was not clamped to 10")
     require(not ({"domain", "sub_domain", "sub_domain_params"} & request["body"].keys()), f"{name}: legacy fields leaked to REST")
     require(request["client"] == EXPECTED_CLIENT_HEADER, f"{name}: client header does not match SKILL.md")
+
+    STATE.reset()
+    result = run(command, ["search", "unknown-date"], base_url)
+    require(result.returncode == 0 and "Result unknown-date" in result.stdout, f"{name}: unknown-date search failed", result)
+    require("**Published**" not in result.stdout, f"{name}: unknown published_at was rendered", result)
 
     # The documented --api_key placement is after the subcommand.
     STATE.reset()
