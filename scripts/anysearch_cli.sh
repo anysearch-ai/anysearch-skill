@@ -9,6 +9,11 @@ if ! command -v jq &>/dev/null; then
   exit 1
 fi
 
+if ! command -v curl &>/dev/null; then
+  echo "Error: curl is required but not found. Install it: https://curl.se/download.html" >&2
+  exit 1
+fi
+
 # Native Windows jq writes CRLF unless binary mode is requested. Probe the
 # installed jq first because Linux/macOS builds do not support --binary.
 _JQ_OUTPUT_ARGS=()
@@ -212,13 +217,14 @@ _call_rest() {
 
 _format_search_response() {
   jq -r '
+    def has_published: ((.published_at // "") | tostring | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $p | ($p != "" and $p != "unknown");
     (.data.results // []) as $r | (.data.metadata // {}) as $m |
     if ($r | length) == 0 then "No relevant results found."
     else "## Search Results (\($m.total_results // ($r | length)) results, \($m.search_time_ms // 0)ms)\n\n" +
       ($r | to_entries | map(
         "### \(.key + 1). \(.value.title // "(Untitled)")\n" +
         (if .value.url then "- **URL**: \(.value.url)\n" else "" end) +
-        (if ((.value.published_at // "") != "") then "- **Published**: \(.value.published_at)\n" else "" end) +
+        (if (.value | has_published) then "- **Published**: \(.value.published_at)\n" else "" end) +
         (if (.value.content // .value.snippet) then "- \(.value.content // .value.snippet)\n" else "" end)
       ) | join("\n"))
     end'
