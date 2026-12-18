@@ -66,7 +66,7 @@ All three succeeded and returned in input order; each query actually returned 5 
 
 ---
 
-（正文节选，已截断）To discover available tools, clients send a `tools/list` request. Servers that declare the `tools` capability **MUST** respond to `tools/list` requests with the set of tools…
+(body excerpt, truncated) To discover available tools, clients send a `tools/list` request. Servers that declare the `tools` capability **MUST** respond to `tools/list` requests with the set of tools…
 ````
 
 ```yaml
@@ -90,7 +90,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）Streamable HTTP 使用单一 MCP 端点，通过 HTTP POST/GET 收发消息，取代旧的 HTTP+SSE 传输。
+(body excerpt, truncated) Streamable HTTP uses a single MCP endpoint and exchanges messages via HTTP POST/GET, replacing the older HTTP+SSE transport.
 ````
 
 ```yaml
@@ -114,7 +114,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）认证基于 OAuth 2.1 草案，引用 RFC6750 / 8414 / 7591 / 8707 / 9728 等。
+(body excerpt, truncated) Authorization is based on the OAuth 2.1 draft and references RFC6750 / 8414 / 7591 / 8707 / 9728, among others.
 ````
 
 ```yaml
