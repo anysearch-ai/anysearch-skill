@@ -27,4 +27,4 @@ This domain is for use in documentation examples without needing permission. Thi
 ## Notes
 
 - The output is already Markdown; do not pass `--format markdown/json` or `--markdown`; only the URL positional argument or `--url`/`-u` is accepted.
-- Only public HTTP(S) pages are accepted; HTML/XHTML, plain text, JSON, and Markdown are supported; PDF, Office files, images, audio/video, and archives are not.
+- Only public HTTP(S) URLs are accepted; HTML/XHTML, text-based PDF, plain text, Markdown, JSON, XML (including RSS/Atom/Sitemap), CSV/TSV, YAML, and Wiki text are supported; scanned/encrypted PDFs (no OCR), Office documents, images, audio/video, archives, streaming media, playlists, and other binary formats are not.
