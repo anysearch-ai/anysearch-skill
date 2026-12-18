@@ -640,7 +640,7 @@ All three hit official sites/official channels; each item claimed 5 results, of 
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 读者卡 ｜ 申请条件：年满16周岁的中国公民与外籍人士 ｜ 办理手续：本人持有效身份证件原件，到馆填写《国家图书馆读者卡申请表》后办理。不提供任何形式的异地办理、他人代办，首次办理时免除工本费。 ｜ 证卡功能：普通阅览室开架、闭架阅览；馆区数字资源用机服务；馆区无线网服务；部分远程数字资源服务；金融功能；中国公民可开通外借功能。
 年满13周岁未满16周岁少年儿童：由监护人陪同，持本人及监护人有效身份证件原件和复印件办理。
 办理中文图书外借功能交纳押金100元，办理外文图书外借功能交纳押金1000元；补办新卡工本费5元/卡。
@@ -667,7 +667,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 一、读者证类别及功能：![](https://www.library.sh.cn/djkjzimg/202308/20230815a.png)
 二、线下读者证申办条件：![](https://www.library.sh.cn/djkjzimg/202308/20230815b.png)
 三、线上读者证申办条件：![](https://www.library.sh.cn/djkjzimg/202308/20230815c.png)
@@ -699,7 +699,7 @@ Key point: **the sections "reader card types and functions" and "offline/online 
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 普通借阅区（淮海路本馆）：每张具有普通外借功能的有效读者证最多可借图书/期刊共15册，借期28天，在未过期的情况下可续借1次；……本馆提供24小时还书服务。逾期归还书刊须支付逾期费每天0.2元/册。
 参考外借：借期28天，在未过期的情况下可续借1次，续借后28天；逾期归还图书须支付逾期费每天0.5元/册。
 东馆：每证最多可借图书或期刊15册，借期28天，可续借1次，续借成功后借期均为56天；逾期费每天0.2元/册。
@@ -726,7 +726,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 （一）中国公民及外籍人士均可凭本人有效身份证件（身份证、广州社保卡、港澳台居民来往内地通行证、港澳台居民居住证、外籍人士护照、外国人永久居留身份证等任一项）注册读者证。
 （二）持二代身份证、广州社保卡、港澳台居民居住证、外国人永久居留身份证注册可直接充当读者证。
 成人读者证（18周岁含以上）：可外借文献（不含少儿文献）共40册/件，其中外文书刊不超过6册；类型二押金300元。
@@ -754,7 +754,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 广州市公共图书馆统一借阅规则：
 二、每证可外借注册馆非通借通还文献及体系内任一成员馆纳入通借通还的文献共40册/件。
 五、通借通还图书借期21天，可续借3次。逾期归还可通过读者积分进行部分或全部抵扣。
@@ -782,7 +782,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）本页含「阅览须知 / 外借须知 / 续借须知 / 外借预约保留须知 / 数字资源服务须知 / 网络服务安全须知 / 无线网络使用帮助 / 违规处理办法」8 个板块，摘要如下：
+(body excerpt, truncated; this page contains 8 sections including reading rules, borrowing rules, renewal rules, reservation rules, digital resource rules, network security rules, Wi-Fi help, and violation handling; key excerpts below):
 
 ### 阅览须知
 1、凭本人读者卡/第二代身份证在各阅览室阅览书刊资料，在阅览室、借阅区门口的验证处通过读卡机确认证件的功能有效后，即可入内。
@@ -865,7 +865,7 @@ query_2_request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 - API Key：可选但强烈建议；无 Key 可匿名访问，速率与配额较低。
 - 配置：`.env` 写入 `ANYSEARCH_API_KEY=`。
 - 优先级：`--api_key` > `.env` > 环境变量 > 匿名。
@@ -1013,7 +1013,7 @@ request_id: <request_id>
 
 ### 4. LEGO Financials: DKK 83.5 Billion FY2025 Revenue
 - **URL**: https://corpdigest.com/company/lego/financials
-- 引用官方 2025 全年业绩：Revenue +12% 至 DKK 83.5B；Operating profit +18% 至 DKK 22.0B；Net profit +21% 至 DKK 16.7B；Free cash flow DKK 10.8B。
+- Citing official FY2025 results: Revenue +12% to DKK 83.5B; Operating profit +18% to DKK 22.0B; Net profit +21% to DKK 16.7B; Free cash flow DKK 10.8B.
 
 ---
 
@@ -1022,7 +1022,7 @@ request_id: <request_id>
 
 ### 1. LEGO Group Annual Report 2025 (PPT & PDF) | 2Slides
 - **URL**: https://2slides.com/gallery/lego-group-annual-report-2025
-- 年报摘要：33,801 employees at year-end 2025（up 8% from 31,282 in 2024）；1,112 门店、54 个市场。
+- Annual report summary: 33,801 employees at year-end 2025 (up 8% from 31,282 in 2024); 1,112 stores across 54 markets.
 
 ---
 
@@ -1031,7 +1031,7 @@ request_id: <request_id>
 
 ### 1. LEGO Group delivers record results in 2024
 - **URL**: https://www.lego.com/de-de/aboutus/news/2025/march/lego-group-delivers-record-results-in-2024
-- 官方：Revenue grew 13% to DKK 74.3 billion driven by strong demand in the Americas, Europe, and Middle Eastern markets。
+- Official release: Revenue grew 13% to DKK 74.3 billion driven by strong demand in the Americas, Europe, and Middle Eastern markets.
 ````
 
 ```yaml
@@ -1063,7 +1063,7 @@ Query 1 and Query 2 each claimed 4 results, of which 1 is shown each; Query 3 hi
 **Highlights vs. FY 2024**
 - **Revenue** increased 12% to DKK 83.5 billion……
 - **Consumer sales** grew 16%……
-- **Operating profit** grew 18% to DKK 22.0 billion……**Net profit** grew 21% to DKK 16.7 billion。
+- **Operating profit** grew 18% to DKK 22.0 billion……**Net profit** grew 21% to DKK 16.7 billion.
 - **Free cash flow** was DKK 10.8 billion……
 Revenue increased 12% to DKK 83.5 billion driven by sustained strong demand……leading to growth in all market groups, especially in Western Europe, Americas and CEEMEA.
 2025 saw the LEGO Group launch its largest portfolio to date, featuring over 860 products……among the most popular themes were LEGO® City, LEGO® Technic™, LEGO® Star Wars™, LEGO® Icons and LEGO® Botanicals.

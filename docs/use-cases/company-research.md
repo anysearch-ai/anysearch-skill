@@ -21,7 +21,7 @@ Research LEGO's main products, brand positioning, and company data (revenue, emp
 - **URL**: https://www.lego.com/en-us/aboutus/news/2025/march/lego-group-delivers-record-results-in-2024
 
 ### 7. LEGO Group revenue 2025
-- **URL**: https://www.statista.com/statistics/282870/lego-group-revenue/（第三方）
+- **URL**: https://www.statista.com/statistics/282870/lego-group-revenue/ (third-party)
 ````
 
 ```yaml
@@ -47,9 +47,9 @@ It claimed 8 results; the official source is the `lego.com` press release, and t
 
 ---
 
-（正文节选，已截断）
-Revenue grew 13 percent to DKK 74.3 billion……Operating profit increased by 10 percent to DKK 18.7 billion……Net profit grew by 5 percent to DKK 13.8 billion……Free cash flow was DKK 10.2 billion。
-The 2024 portfolio was the LEGO Group’s largest ever, with 840 products……including LEGO® City, LEGO® Star Wars™, LEGO® Technic™, LEGO® Icons and LEGO® Harry Potter™。
+(body excerpt, truncated)
+Revenue grew 13 percent to DKK 74.3 billion……Operating profit increased by 10 percent to DKK 18.7 billion……Net profit grew by 5 percent to DKK 13.8 billion……Free cash flow was DKK 10.2 billion.
+The 2024 portfolio was the LEGO Group’s largest ever, with 840 products……including LEGO® City, LEGO® Star Wars™, LEGO® Technic™, LEGO® Icons and LEGO® Harry Potter™.
 Founded in Billund, Denmark in 1932 by Ole Kirk Kristiansen, its name derived from the two Danish words Leg Godt, which mean “Play Well”.
 Its products are now sold in more than 120 countries worldwide.
 ````
@@ -75,7 +75,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 ## Only the best is good enough
 ## Inspire and Develop the Builders of Tomorrow
 ## The LEGO® History —— Founded in 1932 by Ole Kirk Kristiansen, and based on the iconic LEGO® brick, it is one of the world's leading manufacturers of play materials.
@@ -104,7 +104,7 @@ request_id: <request_id>
 
 ### 4. LEGO Financials: DKK 83.5 Billion FY2025 Revenue
 - **URL**: https://corpdigest.com/company/lego/financials
-- 引用官方 2025 全年业绩：Revenue +12% 至 DKK 83.5B；Operating profit +18% 至 DKK 22.0B；Net profit +21% 至 DKK 16.7B；Free cash flow DKK 10.8B。
+- Citing official FY2025 results: Revenue +12% to DKK 83.5B; Operating profit +18% to DKK 22.0B; Net profit +21% to DKK 16.7B; Free cash flow DKK 10.8B.
 
 ---
 
@@ -113,7 +113,7 @@ request_id: <request_id>
 
 ### 1. LEGO Group Annual Report 2025 (PPT & PDF) | 2Slides
 - **URL**: https://2slides.com/gallery/lego-group-annual-report-2025
-- 年报摘要：33,801 employees at year-end 2025（up 8% from 31,282 in 2024）；1,112 门店、54 个市场。
+- Annual report summary: 33,801 employees at year-end 2025 (up 8% from 31,282 in 2024); 1,112 stores across 54 markets.
 
 ---
 
@@ -122,7 +122,7 @@ request_id: <request_id>
 
 ### 1. LEGO Group delivers record results in 2024
 - **URL**: https://www.lego.com/de-de/aboutus/news/2025/march/lego-group-delivers-record-results-in-2024
-- 官方：Revenue grew 13% to DKK 74.3 billion driven by strong demand in the Americas, Europe, and Middle Eastern markets。
+- Official release: Revenue grew 13% to DKK 74.3 billion driven by strong demand in the Americas, Europe, and Middle Eastern markets.
 ````
 
 ```yaml
@@ -150,14 +150,14 @@ Query 1 and Query 2 each claimed 4 results, of which 1 is shown each; Query 3 hi
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 **Highlights vs. FY 2024**
 - **Revenue** increased 12% to DKK 83.5 billion……
 - **Consumer sales** grew 16%……
-- **Operating profit** grew 18% to DKK 22.0 billion……**Net profit** grew 21% to DKK 16.7 billion。
+- **Operating profit** grew 18% to DKK 22.0 billion……**Net profit** grew 21% to DKK 16.7 billion.
 - **Free cash flow** was DKK 10.8 billion……
-Revenue increased 12% to DKK 83.5 billion driven by sustained strong demand……leading to growth in all market groups, especially in Western Europe, Americas and CEEMEA。
-2025 saw the LEGO Group launch its largest portfolio to date, featuring over 860 products……among the most popular themes were LEGO® City, LEGO® Technic™, LEGO® Star Wars™, LEGO® Icons and LEGO® Botanicals。
+Revenue increased 12% to DKK 83.5 billion driven by sustained strong demand……leading to growth in all market groups, especially in Western Europe, Americas and CEEMEA.
+2025 saw the LEGO Group launch its largest portfolio to date, featuring over 860 products……among the most popular themes were LEGO® City, LEGO® Technic™, LEGO® Star Wars™, LEGO® Icons and LEGO® Botanicals.
 ````
 
 ```yaml

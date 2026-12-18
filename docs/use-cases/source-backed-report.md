@@ -20,11 +20,11 @@ Compare the card application requirements, lending rules, and digital resource s
 
 ### 1. 读者指南
 - **URL**: http://wenjin.nlc.cn/ReaderGuide/gtfw_fwbj
-- 【重点】……提供数字资源及互联网服务、多媒体资源阅览服务……证卡要求：年满十六周岁，凭本人国家图书馆读者卡或第二代身份证。
+- [Highlight] ...提供数字资源及互联网服务、多媒体资源阅览服务……证卡要求：年满十六周岁，凭本人国家图书馆读者卡或第二代身份证。
 
 ### 3. 国家图书馆读者卡办理时间及地点
 - **URL**: http://202.106.125.224/ReaderGuide/bzxz
-- 【重点】……读者卡 申请条件：年满16周岁的中国公民与外籍人士；办理手续：本人持有效身份证件原件，到馆填写《国家图书馆读者卡申请表》后办理……首次办理时免除工本费。
+- [Highlight] ...读者卡 申请条件：年满16周岁的中国公民与外籍人士；办理手续：本人持有效身份证件原件，到馆填写《国家图书馆读者卡申请表》后办理……首次办理时免除工本费。
 
 ---
 
@@ -33,11 +33,11 @@ Compare the card application requirements, lending rules, and digital resource s
 
 ### 1. 服务月活动 | 海量资源等你解锁！快来办理上海图书馆读者证暨电子资源访问卡！
 - **URL**: https://mp.weixin.qq.com/s/ZRRI6uapzGbPcj-ftgMWxg
-- 【重点】……办证后的读者持证即可借阅（阅览）上图总馆及遍布于全市各区（县）的 340 余个分馆及服务网点的文献资源，并可免费访问绝大部分上图数字资源。
+- [Highlight] ...办证后的读者持证即可借阅（阅览）上图总馆及遍布于全市各区（县）的 340 余个分馆及服务网点的文献资源，并可免费访问绝大部分上图数字资源。
 
 ### 5. 活动通知｜足不出校享上海图书馆资源！读者证申领+POD打印福利来袭
 - **URL**: http://mp.weixin.qq.com/s?__biz=MzAxMDE2MTAzNA==&mid=2650227623&idx=1&sn=bb03873a8672e2ea1d3d86024ef71168
-- 【重点】……如果读者年满18岁且在上海公共信用信息服务平台有诚信记录且记录良好，可免押金为您添加普通外借功能。
+- [Highlight] ...如果读者年满18岁且在上海公共信用信息服务平台有诚信记录且记录良好，可免押金为您添加普通外借功能。
 
 ---
 
@@ -46,11 +46,11 @@ Compare the card application requirements, lending rules, and digital resource s
 
 ### 1. 常见问题-读者服务办法
 - **URL**: https://www.gzlib.org.cn/index/comContent.jspx?channelId=5161&contentId=223110&page=adimension_
-- 【重点】……图书（含附件）借期为21天，可续借3次；期刊、音像资料、创意设计馆书刊等文献（含附件）借期为15天，可续借1次。……逾期归还文献按每册/件每天0.1元、每册/件上限10元的标准缴纳逾期费。
+- [Highlight] ...图书（含附件）借期为21天，可续借3次；期刊、音像资料、创意设计馆书刊等文献（含附件）借期为15天，可续借1次。……逾期归还文献按每册/件每天0.1元、每册/件上限10元的标准缴纳逾期费。
 
 ### 2. 广州图书馆儿童与青少年读者注册服务指引
 - **URL**: http://mp.weixin.qq.com/s?__biz=MzI1MTE0NzQxMg==&mid=2650502308&idx=1&sn=69b24c28f815989bbaaaa68414eef2a1
-- 【重点】……持二代身份证、广州社保卡、港澳台居民居住证、外国人永久居留身份证注册可直接充当读者证。
+- [Highlight] ...持二代身份证、广州社保卡、港澳台居民居住证、外国人永久居留身份证注册可直接充当读者证。
 ````
 
 ```yaml
@@ -78,7 +78,7 @@ All three hit official sites/official channels; each item claimed 5 results, of 
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 读者卡 ｜ 申请条件：年满16周岁的中国公民与外籍人士 ｜ 办理手续：本人持有效身份证件原件，到馆填写《国家图书馆读者卡申请表》后办理。不提供任何形式的异地办理、他人代办，首次办理时免除工本费。 ｜ 证卡功能：普通阅览室开架、闭架阅览；馆区数字资源用机服务；馆区无线网服务；部分远程数字资源服务；金融功能；中国公民可开通外借功能。
 
 年满13周岁未满16周岁少年儿童：由监护人陪同，持本人及监护人有效身份证件原件和复印件办理。
@@ -107,7 +107,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 一、读者证类别及功能：![](https://www.library.sh.cn/djkjzimg/202308/20230815a.png)
 二、线下读者证申办条件：![](https://www.library.sh.cn/djkjzimg/202308/20230815b.png)
 三、线上读者证申办条件：![](https://www.library.sh.cn/djkjzimg/202308/20230815c.png)
@@ -139,7 +139,7 @@ Key point: **the sections "reader card types and functions" and "offline/online 
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 普通借阅区（淮海路本馆）：每张具有普通外借功能的有效读者证最多可借图书/期刊共15册，借期28天，在未过期的情况下可续借1次；……本馆提供24小时还书服务。逾期归还书刊须支付逾期费每天0.2元/册。
 参考外借：借期28天，在未过期的情况下可续借1次，续借后28天；逾期归还图书须支付逾期费每天0.5元/册。
 东馆：每证最多可借图书或期刊15册，借期28天，可续借1次，续借成功后借期均为56天；逾期费每天0.2元/册。
@@ -166,7 +166,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 （一）中国公民及外籍人士均可凭本人有效身份证件（身份证、广州社保卡、港澳台居民来往内地通行证、港澳台居民居住证、外籍人士护照、外国人永久居留身份证等任一项）注册读者证。
 （二）持二代身份证、广州社保卡、港澳台居民居住证、外国人永久居留身份证注册可直接充当读者证。
 成人读者证（18周岁含以上）：可外借文献（不含少儿文献）共40册/件，其中外文书刊不超过6册；类型二押金300元。
@@ -195,7 +195,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 广州市公共图书馆统一借阅规则：
 二、每证可外借注册馆非通借通还文献及体系内任一成员馆纳入通借通还的文献共40册/件。
 五、通借通还图书借期21天，可续借3次。逾期归还可通过读者积分进行部分或全部抵扣。
@@ -225,7 +225,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）本页含「阅览须知 / 外借须知 / 续借须知 / 外借预约保留须知 / 数字资源服务须知 / 网络服务安全须知 / 无线网络使用帮助 / 违规处理办法」8 个板块，摘要如下：
+(body excerpt, truncated; this page contains 8 sections including reading rules, borrowing rules, renewal rules, reservation rules, digital resource rules, network security rules, Wi-Fi help, and violation handling; key excerpts below):
 
 ### 阅览须知
 1、凭本人读者卡/第二代身份证在各阅览室阅览书刊资料，在阅览室、借阅区门口的验证处通过读卡机确认证件的功能有效后，即可入内。

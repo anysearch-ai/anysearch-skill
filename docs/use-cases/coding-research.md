@@ -44,14 +44,14 @@ The query carries the version and is restricted to the official domain `modelcon
 
 ---
 
-（正文节选，已截断，返回约 54KB Markdown）
+(body excerpt, truncated; ~54KB Markdown returned)
 To discover available tools, clients send a `tools/list` request.
 
 Servers that declare the `tools` capability **MUST** respond to `tools/list` requests with the set of tools…
 
 Tools in MCP are designed to be **model-controlled**… the language model can discover and invoke tools automatically.
 
-`listChanged` 表示工具清单变化时服务器会发送通知（`notifications/tools/list_changed`）。
+`listChanged` indicates that the server will emit notifications (`notifications/tools/list_changed`) when the tool list changes.
 ````
 
 ```yaml
@@ -75,7 +75,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）MCP 是连接 AI 应用与外部系统的开放标准。
+(body excerpt, truncated) MCP is an open standard for connecting AI applications with external systems.
 ````
 
 ```yaml
@@ -105,7 +105,7 @@ request_id: <request_id>
     "protocolVersion": "2025-11-25",
     "capabilities": { "tools": {} },
     "serverInfo": { "name": "anysearch-mcp-server", "version": "1.0.0" },
-    "instructions": "（已截断）Anysearch is the search tool for AI agents. ..."
+    "instructions": "(truncated) Anysearch is the search tool for AI agents. ..."
   }
 }
 ````

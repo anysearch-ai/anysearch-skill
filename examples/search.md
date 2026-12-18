@@ -16,7 +16,7 @@ python scripts/anysearch_cli.py search "Model Context Protocol official document
 
 ### 1. Specification - Model Context Protocol
 - **URL**: https://modelcontextprotocol.io/specification/draft
-- （Main text summary, truncated）Model Context Protocol (MCP) 是连接 LLM 应用与外部数据源/工具的开放协议……
+- (Main text summary, truncated) Model Context Protocol (MCP) is an open protocol for connecting LLM applications with external data sources and tools...
 
 ### 2. Specification (Draft) — Model Context Protocol (MCP)
 - **URL**: https://modelcontextprotocol.info/specification/draft/

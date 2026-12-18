@@ -18,7 +18,7 @@ Compare AnySearch's Chinese and English installation docs and check whether the 
 
 ````text
 ## Query 1: AnySearch skill 安装 认证 配置 文档
-## Search Results (4 results, 耗时未记录)
+## Search Results (4 results, elapsed time not recorded)
 
 ### 1. anysearch-ai/anysearch-skill
 - **URL**: https://github.com/anysearch-ai/anysearch-skill
@@ -29,7 +29,7 @@ Compare AnySearch's Chinese and English installation docs and check whether the 
 ---
 
 ## Query 2: AnySearch skill install authentication configuration documentation
-## Search Results (4 results, 耗时未记录)
+## Search Results (4 results, elapsed time not recorded)
 
 ### 1. anysearch-ai/anysearch-skill
 - **URL**: https://github.com/anysearch-ai/anysearch-skill
@@ -62,7 +62,7 @@ Both queries hit installation/authentication/configuration docs and returned in 
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 - API Key：可选但强烈建议；无 Key 可匿名访问，速率与配额较低。
 - 配置：`.env` 写入 `ANYSEARCH_API_KEY=`。
 - 优先级：`--api_key` > `.env` > 环境变量 > 匿名。
@@ -89,7 +89,7 @@ request_id: <request_id>
 
 ---
 
-（正文节选，已截断）
+(body excerpt, truncated)
 - API key: optional but strongly recommended; anonymous access works with lower rate limits and quota.
 - Config: `ANYSEARCH_API_KEY=` in `.env`.
 - Precedence: `--api_key` CLI flag > `.env` > env var > anonymous.
