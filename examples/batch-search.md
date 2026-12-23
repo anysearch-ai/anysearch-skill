@@ -33,3 +33,6 @@ Search failed: Invalid tag: code.nonexistent. (request_id: <request_id>)
 - The CLI issues one request per query, with up to 5 concurrent requests; output follows input order.
 - 1–5 items per batch; quota and rate limiting are counted per item, so partial success is allowed.
 - A failed item must keep its status, error category, and `request_id`; record retries as a new attempt.
+- **Billing**: Only successful sub-queries with non-empty results consume 1 credit each (e.g., 2 succeeded + 1 failed = 2 credits; failed/empty items = 0 credits).
+- **Retry failed items only**: Never re-run the whole batch (would double-charge already succeeded items).
+- **By error type**: `400` → check `get_sub_domains` and fix tag/params; `429` → wait `Retry-After` and retry only rate-limited items; `402` → stop until 00:00 UTC reset or Pro top-up.

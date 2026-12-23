@@ -24,6 +24,7 @@ The table below lists common tasks and the recommended flow. Each entry maps to 
 > The six task pages above live in [`docs/use-cases/`](./docs/use-cases/) and are based on real call records.
 > - [Look up API parameters and SDK examples](./docs/use-cases/api-sdk-lookup.md) — Create a GitHub issue with the REST API and verify the Octokit call shape against the official docs.
 > - [Agent finds a GitHub implementation](./docs/use-cases/agent-github-implementation.md) — Locate a real implementation by code features, then verify the source at a pinned commit.
+> - [Locate repo config loading](./docs/use-cases/locate-repo-config.md) — Closed-book discovery of `encode/uvicorn` config loading without a file path, verified at a pinned commit.
 
 ## Relationship Between Skill, CLI, and Server
 

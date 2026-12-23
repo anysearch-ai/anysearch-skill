@@ -1,0 +1,11 @@
+{
+  "query": "class Config",
+  "domain": "code",
+  "sub_domain": "code.snippet",
+  "sub_domain_params": {
+    "repo": "encode/uvicorn",
+    "lang": "Python",
+    "precision": "true"
+  },
+  "max_results": 5
+}
