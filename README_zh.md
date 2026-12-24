@@ -24,6 +24,7 @@
 > 以上六个任务页见 [`docs/use-cases/`](./docs/use-cases/)，并基于真实调用记录。
 > - [查 API 参数与 SDK 示例](./docs/use-cases/api-sdk-lookup.md) — 用 GitHub API 创建 Issue，并核对 Octokit 的调用写法与官方原文。
 > - [Agent 找 GitHub 实现](./docs/use-cases/agent-github-implementation.md) — 从代码特征找到真实实现文件，再按固定 commit 核对源码。
+> - [指定仓库闭卷定位配置](./docs/use-cases/locate-repo-config.md) — 不提前给路径与函数名，定位 `encode/uvicorn` 配置加载源码并按固定 commit 核对。
 
 ## Skill、CLI 与服务端的关系
 

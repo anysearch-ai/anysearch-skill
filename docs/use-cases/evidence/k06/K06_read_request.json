@@ -1,0 +1,9 @@
+{
+  "query": "continue",
+  "domain": "code",
+  "sub_domain": "code.snippet",
+  "sub_domain_params": {
+    "read_id": "github.com/kludex/uvicorn@a99c1b76ee9caea67ff98e2ccc457bd372db193f:uvicorn/config.py"
+  },
+  "max_results": 1
+}

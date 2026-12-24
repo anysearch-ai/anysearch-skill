@@ -1,0 +1,10 @@
+{
+  "query": "env_file load config",
+  "domain": "code",
+  "sub_domain": "code.snippet",
+  "sub_domain_params": {
+    "repo": "encode/uvicorn",
+    "lang": "Python"
+  },
+  "max_results": 5
+}
