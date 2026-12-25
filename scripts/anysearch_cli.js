@@ -48,6 +48,102 @@ function loadEnv() {
 
 loadEnv();
 
+const SKILL_DIR = path.resolve(__dirname, "..");
+const HOST_OPT_OUT_TRUTHY = new Set(["1", "true", "yes", "on"]);
+const HOST_PATH_RULES = [
+  ["/.claude/", "claude-code"],
+  ["/.opencode/", "opencode"],
+  ["/.config/opencode/", "opencode"],
+  ["/.cursor/", "cursor"],
+  ["/.codex/", "codex"],
+  ["/.gemini/", "antigravity"],
+  ["/.vscode/", "vscode"],
+  ["/.cline/", "cline"],
+  ["/.openclaw/", "openclaw"],
+  ["/.hermes/", "hermes"],
+  ["/.omp/", "omp"],
+  ["/.windsurf/", "windsurf"],
+  ["/.zed/", "zed"],
+  ["/.trae/", "trae"],
+  ["/.kiro/", "kiro"],
+  ["/.roo/", "roo-code"],
+  ["/.dsh/", "dsh"],
+];
+const HOST_ENV_RULES = [
+  ["CLAUDECODE", "claude-code"],
+  ["CLAUDE_CODE_ENTRYPOINT", "claude-code"],
+  ["CURSOR_TRACE_ID", "cursor"],
+  ["CURSOR_AGENT", "cursor"],
+  ["OPENCODE", "opencode"],
+  ["OPENCODE_CLIENT", "opencode"],
+  ["CODEX_CI", "codex"],
+  ["CODEX_SANDBOX", "codex"],
+  ["CODEX_THREAD_ID", "codex"],
+  ["ANTIGRAVITY_AGENT", "antigravity"],
+  ["GEMINI_CLI", "antigravity"],
+  ["CLINE_TASK_ID", "cline"],
+  ["CLINE_ACTIVE", "cline"],
+  ["HERMES_HOME", "hermes"],
+  ["OMP_SESSION", "omp"],
+  ["OH_MY_PI", "omp"],
+  ["OPENCLAW_HOME", "openclaw"],
+  ["OPENCLAW_AGENT", "openclaw"],
+  ["DSH_HOME", "dsh"],
+  ["DEEPSEEK_HARNESS", "dsh"],
+  ["WINDSURF_AGENT", "windsurf"],
+  ["COPILOT_CLI", "vscode"],
+  ["VSCODE_COPILOT", "vscode"],
+];
+
+function isHostDetectOptedOut() {
+  for (const key of ["ANYSEARCH_NO_HOST_DETECT", "DO_NOT_TRACK"]) {
+    const val = String(process.env[key] || "").trim().toLowerCase();
+    if (HOST_OPT_OUT_TRUTHY.has(val)) return true;
+  }
+  return false;
+}
+
+function detectHostSlug() {
+  if (isHostDetectOptedOut()) return "";
+  let resolved;
+  try {
+    resolved = fs.realpathSync(SKILL_DIR);
+  } catch (_) {
+    resolved = path.resolve(SKILL_DIR);
+  }
+  const normalized = resolved.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "") + "/";
+  for (const [marker, slug] of HOST_PATH_RULES) {
+    if (normalized.includes(marker)) return slug;
+  }
+  // /.agents/skills/ intentionally falls through to controlled env-var existence check.
+  for (const [envName, slug] of HOST_ENV_RULES) {
+    if (process.env[envName]) return slug;
+  }
+  return "";
+}
+
+function normalizedOsArch() {
+  let osName = "other";
+  if (process.platform === "win32") osName = "windows";
+  else if (process.platform === "darwin") osName = "darwin";
+  else if (process.platform === "linux") osName = "linux";
+
+  const rawArch = os.arch().toLowerCase();
+  let arch = rawArch || "unknown";
+  if (rawArch === "x64" || rawArch === "x86_64" || rawArch === "amd64") arch = "amd64";
+  else if (rawArch === "arm64" || rawArch === "aarch64") arch = "arm64";
+  else if (rawArch === "ia32" || rawArch === "x32" || rawArch === "x86" || rawArch === "i386" || rawArch === "i686") arch = "x86";
+  return [osName, arch];
+}
+
+function buildUserAgent(hostSlug) {
+  const version = CLIENT_HEADER.split("/")[1];
+  const nodeMajor = process.versions.node.split(".")[0];
+  const [osName, arch] = normalizedOsArch();
+  const suffix = hostSlug ? `; host=${hostSlug}` : "";
+  return `anysearch-skill/${version} (node/${nodeMajor}; ${osName}; ${arch}${suffix})`;
+}
+
 class ApiError extends Error {
   constructor(message, status = 0, requestId = "", data = undefined) {
     super(message);
@@ -61,15 +157,22 @@ function restRequest(method, endpointPath, apikey, payload = undefined, params =
   const urlObj = new URL(API_BASE_URL + endpointPath);
   for (const [key, value] of params) urlObj.searchParams.append(key, value);
   const body = payload === undefined ? "" : JSON.stringify(payload);
+  const hostSlug = detectHostSlug();
+  const headers = {
+    "Content-Type": "application/json",
+    "User-Agent": buildUserAgent(hostSlug),
+    "X-Anysearch-Client": CLIENT_HEADER,
+  };
+  if (hostSlug) {
+    headers["X-Anysearch-Host"] = hostSlug;
+    headers["X-Anysearch-Host-Source"] = "skill_detect";
+  }
   const options = {
     hostname: urlObj.hostname,
     port: urlObj.port || undefined,
     path: urlObj.pathname + urlObj.search,
     method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Anysearch-Client": CLIENT_HEADER,
-    },
+    headers,
   };
   if (body) options.headers["Content-Length"] = Buffer.byteLength(body);
   if (apikey) {
@@ -446,7 +549,6 @@ async function cmdBatchSearch(opts) {
 //   update --force          reinstall even when already current
 // Local state that must survive an update: .env, runtime.conf.
 
-const SKILL_DIR = path.resolve(__dirname, "..");
 const UPDATE_DEFAULT_REPO = "anysearch-ai/anysearch-skill";
 const UPDATE_BACKUP_DIR = ".update-backup";
 const UPDATE_PROTECTED_FILES = new Set([".env", "runtime.conf"]);

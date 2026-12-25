@@ -183,6 +183,33 @@ python3 <skill_dir>/scripts/anysearch_cli.py search "hello world" --max_results 
 
 A successful JSON response confirms the API connection is working (anonymous or with a key). If the command fails or `python3` is not available, switch runtimes using the next section.
 
+## Client Metadata, Host Detection & Privacy
+
+All four CLIs (`anysearch_cli.py`, `anysearch_cli.js`, `anysearch_cli.ps1`, `anysearch_cli.sh`) send minimal compatibility metadata on requests to `https://api.anysearch.com` (or `ANYSEARCH_API_BASE_URL`):
+
+- **Structured `User-Agent`**: `anysearch-skill/<version> (<runtime>; <os>; <arch>[; host=<host>])` (for example `anysearch-skill/4.0.0 (python/3.11; linux; amd64; host=claude-code)`).
+- **Client header**: `X-Anysearch-Client: skill/<version>`.
+- **Coarse-grained host headers**: when a supported AI host is detected and detection is not disabled, API requests also send `X-Anysearch-Host: <host>` and `X-Anysearch-Host-Source: skill_detect`.
+
+How host detection works and what it never touches:
+
+- **Install-path whitelist**: checks whether the resolved skill directory path contains a known host segment (`/.claude/`, `/.opencode/`, `/.config/opencode/`, `/.cursor/`, `/.codex/`, `/.gemini/`, `/.vscode/`, `/.cline/`, `/.openclaw/`, `/.hermes/`, `/.omp/`, `/.windsurf/`, `/.zed/`, `/.trae/`, `/.kiro/`, `/.roo/`, `/.dsh/`). Shared `/.agents/skills/` installs intentionally fall through to the environment-variable check.
+- **Controlled environment-variable existence check**: performs direct fixed-key non-empty checks only (such as `CLAUDECODE`, `CURSOR_AGENT`, `OPENCODE`, `CODEX_THREAD_ID`, `ANTIGRAVITY_AGENT`, `GEMINI_CLI`, `CLINE_TASK_ID`, `HERMES_HOME`, `OMP_SESSION`, `OPENCLAW_HOME`, `DSH_HOME`, `WINDSURF_AGENT`, `COPILOT_CLI`).
+- **Strict non-collection guarantees**: the CLIs never enumerate `os.environ` / `process.env` / `env:`, never read or transmit environment variable values, never inspect process trees, and never transmit local file paths or usernames. Only the fixed short host slug (such as `claude-code` or `codex`) is sent.
+- **Update URL isolation**: `X-Anysearch-Host` and `X-Anysearch-Host-Source` are sent only to `API_BASE_URL` (`/v1/search`, `/v1/sub-domains`, `/v1/extract`) and are **never** sent to `cdn.anysearch.com`, GitHub release URLs, or `ANYSEARCH_SKILL_RELEASE_URL`.
+
+### Opting Out
+
+Set either environment variable (or add it to `.env`) to any truthy value (`1`, `true`, `yes`, `on`, case-insensitive) to disable host detection completely:
+
+```bash
+export ANYSEARCH_NO_HOST_DETECT=1
+# or standard convention:
+export DO_NOT_TRACK=1
+```
+
+When opted out, `X-Anysearch-Host` and `X-Anysearch-Host-Source` are omitted and `User-Agent` is sent without `host=<host>` (for example `anysearch-skill/4.0.0 (python/3.11; linux; amd64)`).
+
 ## Updating the Skill
 
 The bundled CLI can update the skill in place. Updates come from the official CDN (`cdn.anysearch.com`, served by AWS S3/CloudFront) or the GitHub release as a fallback. They are verified against the release's `SHA256SUMS.txt` and installed file by file, so a corrupt or mismatched download is rejected. `.env` and `runtime.conf` are never overwritten, and replaced files are backed up under `.update-backup/` for rollback.

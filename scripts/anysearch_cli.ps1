@@ -49,6 +49,150 @@ $AVAILABLE_DOMAINS = @(
 )
 # END GENERATED:CONSTANTS
 
+$SKILL_DIR = Split-Path -Parent $SCRIPT_DIR
+
+function Test-HostDetectOptOut {
+    foreach ($key in @("ANYSEARCH_NO_HOST_DETECT", "DO_NOT_TRACK")) {
+        if (Test-Path "Env:$key") {
+            $raw = [Environment]::GetEnvironmentVariable($key)
+            if ($null -ne $raw) {
+                $val = $raw.Trim().ToLowerInvariant()
+                if ($val -eq "1" -or $val -eq "true" -or $val -eq "yes" -or $val -eq "on") {
+                    return $true
+                }
+            }
+        }
+    }
+    return $false
+}
+
+function Test-ControlledEnvExists {
+    param([string]$Name)
+    return ((Test-Path "Env:$Name") -and -not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($Name)))
+}
+
+function Get-DetectedHostSlug {
+    if (Test-HostDetectOptOut) { return "" }
+
+    $resolved = $SKILL_DIR
+    try {
+        $resolved = (Resolve-Path -LiteralPath $SKILL_DIR -ErrorAction Stop).Path
+    } catch {
+        $resolved = $SKILL_DIR
+    }
+    $normalized = ($resolved.Replace('\', '/').ToLowerInvariant().TrimEnd('/')) + "/"
+
+    $pathRules = @(
+        @("/.claude/", "claude-code"),
+        @("/.opencode/", "opencode"),
+        @("/.config/opencode/", "opencode"),
+        @("/.cursor/", "cursor"),
+        @("/.codex/", "codex"),
+        @("/.gemini/", "antigravity"),
+        @("/.vscode/", "vscode"),
+        @("/.cline/", "cline"),
+        @("/.openclaw/", "openclaw"),
+        @("/.hermes/", "hermes"),
+        @("/.omp/", "omp"),
+        @("/.windsurf/", "windsurf"),
+        @("/.zed/", "zed"),
+        @("/.trae/", "trae"),
+        @("/.kiro/", "kiro"),
+        @("/.roo/", "roo-code"),
+        @("/.dsh/", "dsh")
+    )
+    foreach ($rule in $pathRules) {
+        if ($normalized.Contains($rule[0])) { return $rule[1] }
+    }
+
+    # /.agents/skills/ intentionally falls through to controlled env-var existence check.
+    $envRules = @(
+        @("CLAUDECODE", "claude-code"),
+        @("CLAUDE_CODE_ENTRYPOINT", "claude-code"),
+        @("CURSOR_TRACE_ID", "cursor"),
+        @("CURSOR_AGENT", "cursor"),
+        @("OPENCODE", "opencode"),
+        @("OPENCODE_CLIENT", "opencode"),
+        @("CODEX_CI", "codex"),
+        @("CODEX_SANDBOX", "codex"),
+        @("CODEX_THREAD_ID", "codex"),
+        @("ANTIGRAVITY_AGENT", "antigravity"),
+        @("GEMINI_CLI", "antigravity"),
+        @("CLINE_TASK_ID", "cline"),
+        @("CLINE_ACTIVE", "cline"),
+        @("HERMES_HOME", "hermes"),
+        @("OMP_SESSION", "omp"),
+        @("OH_MY_PI", "omp"),
+        @("OPENCLAW_HOME", "openclaw"),
+        @("OPENCLAW_AGENT", "openclaw"),
+        @("DSH_HOME", "dsh"),
+        @("DEEPSEEK_HARNESS", "dsh"),
+        @("WINDSURF_AGENT", "windsurf"),
+        @("COPILOT_CLI", "vscode"),
+        @("VSCODE_COPILOT", "vscode")
+    )
+    foreach ($rule in $envRules) {
+        if (Test-ControlledEnvExists $rule[0]) { return $rule[1] }
+    }
+    return ""
+}
+
+function Get-NormalizedOsArch {
+    $osName = "other"
+    if ($PSVersionTable.PSVersion.Major -lt 6) {
+        $osName = "windows"
+    } elseif ((Test-Path "variable:IsWindows") -and $IsWindows) {
+        $osName = "windows"
+    } elseif ((Test-Path "variable:IsMacOS") -and $IsMacOS) {
+        $osName = "darwin"
+    } elseif ((Test-Path "variable:IsLinux") -and $IsLinux) {
+        $osName = "linux"
+    }
+
+    $rawArch = ""
+    $rtInfo = "System.Runtime.InteropServices.RuntimeInformation" -as [type]
+    if ($null -ne $rtInfo) {
+        try {
+            $rawArch = $rtInfo::OSArchitecture.ToString().ToLowerInvariant()
+        } catch {
+            $rawArch = ""
+        }
+    }
+    if (-not $rawArch) {
+        $procArch = [Environment]::GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")
+        if (-not $procArch) { $procArch = [Environment]::GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") }
+        if ($procArch) { $rawArch = $procArch.Trim().ToLowerInvariant() }
+    }
+
+    $arch = "unknown"
+    switch ($rawArch) {
+        "x64"     { $arch = "amd64" }
+        "amd64"   { $arch = "amd64" }
+        "x86_64"  { $arch = "amd64" }
+        "arm64"   { $arch = "arm64" }
+        "aarch64" { $arch = "arm64" }
+        "x86"     { $arch = "x86" }
+        "i386"    { $arch = "x86" }
+        "i686"    { $arch = "x86" }
+        ""        { $arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "x86" } }
+        default   { $arch = $rawArch }
+    }
+    return @($osName, $arch)
+}
+
+function Get-StructuredUserAgent {
+    param([string]$HostSlug)
+    $version = $CLIENT_HEADER.Split("/")[1]
+    $runtime = "pwsh/$($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor)"
+    $pair = Get-NormalizedOsArch
+    $osName = $pair[0]
+    $arch = $pair[1]
+    if ($HostSlug) {
+        return "anysearch-skill/$version ($runtime; $osName; $arch; host=$HostSlug)"
+    }
+    return "anysearch-skill/$version ($runtime; $osName; $arch)"
+}
+
 function New-ApiHttpClient {
     param(
         [string]$ApiKey
@@ -58,7 +202,14 @@ function New-ApiHttpClient {
     $handler.AllowAutoRedirect = $false
     $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(30)
+    $hostSlug = Get-DetectedHostSlug
+    $ua = Get-StructuredUserAgent $hostSlug
+    [void]$client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $ua)
     $client.DefaultRequestHeaders.Add("X-Anysearch-Client", $CLIENT_HEADER)
+    if ($hostSlug) {
+        $client.DefaultRequestHeaders.Add("X-Anysearch-Host", $hostSlug)
+        $client.DefaultRequestHeaders.Add("X-Anysearch-Host-Source", "skill_detect")
+    }
     if ($ApiKey) { $client.DefaultRequestHeaders.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $ApiKey) }
     return $client
 }
@@ -589,7 +740,6 @@ function Invoke-BatchSearch {
 #   update --force          reinstall even when already current
 # Local state that must survive an update: .env, runtime.conf.
 
-$SKILL_DIR = Split-Path -Parent $SCRIPT_DIR
 $UPDATE_DEFAULT_REPO = "anysearch-ai/anysearch-skill"
 $UPDATE_BACKUP_DIR = ".update-backup"
 $UPDATE_PROTECTED_FILES = @(".env", "runtime.conf")

@@ -42,6 +42,21 @@ This policy covers:
 |---------|-----------|
 | Latest  | Yes       |
 
+## Client Metadata & Privacy Disclosure
+
+When calling the AnySearch API (`https://api.anysearch.com` or `ANYSEARCH_API_BASE_URL`), the four bundled CLIs send:
+
+- `X-Anysearch-Client: skill/<version>`
+- A structured `User-Agent`: `anysearch-skill/<version> (<runtime>; <os>; <arch>[; host=<host>])`
+- When not opted out and a supported AI host is detected: `X-Anysearch-Host: <host>` and `X-Anysearch-Host-Source: skill_detect`
+
+Privacy safeguards enforced in all four CLIs:
+
+- **Coarse-grained slug only**: host detection uses an install-path segment whitelist and existence-only checks on a fixed set of host environment variable names.
+- **No secret or PII leakage**: the CLIs never enumerate environment variables (`os.environ`, `process.env`, `env:`), never read or transmit environment variable values, never inspect process trees, and never transmit file paths or usernames.
+- **Update channel isolation**: `X-Anysearch-Host` and `X-Anysearch-Host-Source` are never sent to `cdn.anysearch.com`, GitHub release URLs, or `ANYSEARCH_SKILL_RELEASE_URL`.
+- **Opt-out**: set `ANYSEARCH_NO_HOST_DETECT=1` or `DO_NOT_TRACK=1` (truthy values `1`, `true`, `yes`, `on`, case-insensitive) to disable host detection and omit `host=<host>` from `User-Agent`.
+
 ## Security Best Practices for Users
 
 - Store API keys in environment variables, never in code

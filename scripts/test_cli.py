@@ -37,6 +37,34 @@ EXPECTED_CLIENT_HEADER = load_expected_client_header()
 # checkout, so every runtime follows the same download/verify/install path.
 FAKE_RELEASE_VERSION = "9.9.9"
 
+HOST_DETECT_ENV_VARS = (
+    "ANYSEARCH_NO_HOST_DETECT",
+    "DO_NOT_TRACK",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CURSOR_TRACE_ID",
+    "CURSOR_AGENT",
+    "OPENCODE",
+    "OPENCODE_CLIENT",
+    "CODEX_CI",
+    "CODEX_SANDBOX",
+    "CODEX_THREAD_ID",
+    "ANTIGRAVITY_AGENT",
+    "GEMINI_CLI",
+    "CLINE_TASK_ID",
+    "CLINE_ACTIVE",
+    "HERMES_HOME",
+    "OMP_SESSION",
+    "OH_MY_PI",
+    "OPENCLAW_HOME",
+    "OPENCLAW_AGENT",
+    "DSH_HOME",
+    "DEEPSEEK_HARNESS",
+    "WINDSURF_AGENT",
+    "COPILOT_CLI",
+    "VSCODE_COPILOT",
+)
+
 
 class State:
     def __init__(self):
@@ -86,6 +114,9 @@ class Handler(BaseHTTPRequestHandler):
             "query": parse_qs(parsed.query),
             "body": body,
             "client": self.headers.get("X-Anysearch-Client"),
+            "user_agent": self.headers.get("User-Agent"),
+            "host": self.headers.get("X-Anysearch-Host"),
+            "host_source": self.headers.get("X-Anysearch-Host-Source"),
             "authorization": self.headers.get("Authorization"),
         }
         with STATE.lock:
@@ -248,6 +279,8 @@ def run(command, args, base_url, extra_env=None, cwd=ROOT):
     env = os.environ.copy()
     env["ANYSEARCH_API_BASE_URL"] = base_url
     env.pop("ANYSEARCH_API_KEY", None)
+    for var in HOST_DETECT_ENV_VARS:
+        env.pop(var, None)
     if extra_env:
         env.update(extra_env)
     return subprocess.run(
@@ -336,9 +369,11 @@ def test_update(name, base_url, work_root):
         "min_supported": "8.0.0",
         "release_url": "https://example.com/releases/9.9.9",
     }
+    STATE.reset()
     env = {
         "ANYSEARCH_SKILL_RELEASE_URL": f"{base_url}/update/manifest.json",
         "ANYSEARCH_SKILL_UPDATE_INSECURE": "1",
+        "CODEX_THREAD_ID": "secret-update-thread-id",
     }
 
     update_command = runtimes(name, skill_dir / "scripts")[name]
@@ -425,6 +460,139 @@ def test_update(name, base_url, work_root):
     )
     payload = json.loads(result.stdout.strip())
     require(payload.get("ok") is False, f"{name}: corrupt release did not return ok=false", result)
+
+    update_requests = [r for r in STATE.requests if r["path"].startswith("/update/")]
+    require(len(update_requests) >= 4, f"{name}: expected update requests to be recorded")
+    require(
+        all(r["host"] is None and r["host_source"] is None for r in update_requests),
+        f"{name}: update requests leaked X-Anysearch-Host headers: {update_requests}",
+    )
+
+
+def _ua_regex(runtime_name, host=None):
+    version = re.escape(EXPECTED_CLIENT_HEADER.split("/", 1)[1])
+    runtime_patterns = {
+        "python": rf"python/{sys.version_info.major}\.{sys.version_info.minor}",
+        "node": r"node/\d+",
+        "powershell": r"pwsh/\d+\.\d+",
+        "bash": r"bash/\d+\.\d+",
+    }
+    runtime_re = runtime_patterns[runtime_name]
+    host_part = rf"; host={re.escape(host)}" if host else ""
+    return re.compile(rf"^anysearch-skill/{version} \({runtime_re}; (linux|darwin|windows|other); (amd64|arm64|x86|[a-z0-9_]+){host_part}\)$")
+
+
+def test_host_detection_and_ua(name, command, base_url, work_root):
+    # 1. Clean environment: structured User-Agent across all 3 endpoints, no host headers.
+    for cli_args, expected_path in (
+        (["search", "ua-check"], "/v1/search"),
+        (["get_sub_domains", "--domain", "finance"], "/v1/sub-domains"),
+        (["extract", "https://example.com/article"], "/v1/extract"),
+    ):
+        STATE.reset()
+        result = run(command, cli_args, base_url)
+        require(result.returncode == 0, f"{name}: {cli_args[0]} failed in UA check", result)
+        req = STATE.requests[-1]
+        require(req["path"] == expected_path, f"{name}: unexpected path {req['path']}")
+        require(
+            bool(_ua_regex(name).match(req["user_agent"] or "")),
+            f"{name}: unexpected clean User-Agent {req['user_agent']!r}",
+        )
+        require(
+            req["host"] is None and req["host_source"] is None,
+            f"{name}: unexpected host headers in clean env: {req['host']!r}/{req['host_source']!r}",
+        )
+
+    # 2. Controlled env-var existence-only mapping without leaking values.
+    STATE.reset()
+    result = run(
+        command,
+        ["search", "codex-env-check"],
+        base_url,
+        extra_env={"CODEX_THREAD_ID": "secret-user-alice-token-xyz"},
+    )
+    require(result.returncode == 0, f"{name}: codex env check failed", result)
+    req = STATE.requests[-1]
+    require(req["host"] == "codex", f"{name}: expected host=codex, got {req['host']!r}")
+    require(req["host_source"] == "skill_detect", f"{name}: expected host_source=skill_detect, got {req['host_source']!r}")
+    require(
+        bool(_ua_regex(name, "codex").match(req["user_agent"] or "")),
+        f"{name}: unexpected User-Agent with codex env: {req['user_agent']!r}",
+    )
+    serialized = json.dumps(req, ensure_ascii=False)
+    require("secret-user-alice-token-xyz" not in serialized and "alice" not in serialized, f"{name}: leaked env var value: {serialized}")
+
+    STATE.reset()
+    result = run(command, ["search", "cursor-env-check"], base_url, extra_env={"CURSOR_TRACE_ID": "trace-secret-val"})
+    require(result.returncode == 0, f"{name}: cursor env check failed", result)
+    req = STATE.requests[-1]
+    require(req["host"] == "cursor" and req["host_source"] == "skill_detect", f"{name}: cursor env check mismatch: {req}")
+    require("trace-secret-val" not in json.dumps(req), f"{name}: leaked cursor trace value")
+
+    # Empty env var value must not trigger host detection.
+    STATE.reset()
+    result = run(command, ["search", "empty-env-check"], base_url, extra_env={"CURSOR_TRACE_ID": ""})
+    require(result.returncode == 0, f"{name}: empty env check failed", result)
+    req = STATE.requests[-1]
+    require(req["host"] is None and req["host_source"] is None, f"{name}: empty env var triggered host detect: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: empty env var polluted UA: {req['user_agent']!r}")
+
+    # 3. Install-path whitelist mapping, precedence, and /.agents/skills/ fallthrough.
+    claude_dir = work_root / f"{name}-paths" / "secretalice" / ".claude" / "skills" / "anysearch"
+    copy_skill(claude_dir)
+    claude_cmd = runtimes(name, claude_dir / "scripts")[name]
+    STATE.reset()
+    result = run(claude_cmd, ["search", "path-claude"], base_url, cwd=claude_dir)
+    require(result.returncode == 0, f"{name}: claude path check failed", result)
+    req = STATE.requests[-1]
+    require(req["host"] == "claude-code" and req["host_source"] == "skill_detect", f"{name}: claude path mismatch: {req}")
+    require(bool(_ua_regex(name, "claude-code").match(req["user_agent"] or "")), f"{name}: claude path UA mismatch: {req['user_agent']!r}")
+    require("secretalice" not in json.dumps(req), f"{name}: leaked local path username: {req}")
+
+    # Path whitelist takes precedence over controlled env var.
+    STATE.reset()
+    result = run(claude_cmd, ["search", "path-precedence"], base_url, extra_env={"OPENCODE": "1"}, cwd=claude_dir)
+    require(result.returncode == 0, f"{name}: path precedence check failed", result)
+    req = STATE.requests[-1]
+    require(req["host"] == "claude-code", f"{name}: expected path to win over env, got {req['host']!r}")
+
+    # /.agents/skills/ intentionally falls through to controlled env-var check.
+    agents_dir = work_root / f"{name}-paths" / "secretalice" / ".agents" / "skills" / "anysearch"
+    copy_skill(agents_dir)
+    agents_cmd = runtimes(name, agents_dir / "scripts")[name]
+    STATE.reset()
+    result = run(agents_cmd, ["search", "agents-clean"], base_url, cwd=agents_dir)
+    require(result.returncode == 0, f"{name}: .agents/skills clean check failed", result)
+    req = STATE.requests[-1]
+    require(req["host"] is None and req["host_source"] is None, f"{name}: .agents/skills should fall through: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: .agents/skills clean UA mismatch: {req['user_agent']!r}")
+
+    STATE.reset()
+    result = run(agents_cmd, ["search", "agents-opencode"], base_url, extra_env={"OPENCODE": "1"}, cwd=agents_dir)
+    require(result.returncode == 0, f"{name}: .agents/skills env fallthrough failed", result)
+    req = STATE.requests[-1]
+    require(req["host"] == "opencode" and req["host_source"] == "skill_detect", f"{name}: .agents/skills env mismatch: {req}")
+    require(bool(_ua_regex(name, "opencode").match(req["user_agent"] or "")), f"{name}: .agents/skills env UA mismatch: {req['user_agent']!r}")
+
+    # 4. Opt-out switches (ANYSEARCH_NO_HOST_DETECT and DO_NOT_TRACK) suppress both path and env detection.
+    for opt_out_env in (
+        {"ANYSEARCH_NO_HOST_DETECT": "1", "CODEX_THREAD_ID": "1"},
+        {"ANYSEARCH_NO_HOST_DETECT": "TRUE", "CODEX_THREAD_ID": "1"},
+        {"DO_NOT_TRACK": "1", "CODEX_THREAD_ID": "1"},
+        {"DO_NOT_TRACK": "On", "CODEX_THREAD_ID": "1"},
+    ):
+        STATE.reset()
+        result = run(claude_cmd, ["search", "opt-out"], base_url, extra_env=opt_out_env, cwd=claude_dir)
+        require(result.returncode == 0, f"{name}: opt-out check failed for {opt_out_env}", result)
+        req = STATE.requests[-1]
+        require(
+            req["host"] is None and req["host_source"] is None,
+            f"{name}: opt-out {opt_out_env} did not suppress host headers: {req}",
+        )
+        require(
+            bool(_ua_regex(name).match(req["user_agent"] or "")),
+            f"{name}: opt-out {opt_out_env} did not omit host from UA: {req['user_agent']!r}",
+        )
 
 
 def test_runtime(name, command, base_url):
@@ -545,6 +713,7 @@ def main():
         for name, command in selected.items():
             try:
                 test_runtime(name, command, base_url)
+                test_host_detection_and_ua(name, command, base_url, work_root)
                 test_update(name, base_url, work_root)
                 print(f"PASS {name}")
             except Exception as error:
