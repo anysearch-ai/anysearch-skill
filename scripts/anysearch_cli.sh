@@ -134,22 +134,142 @@ SKILL_MANIFEST_URL="https://cdn.anysearch.com/anysearch-skill/latest.json"
 AVAILABLE_DOMAINS=("general" "resource" "code" "finance" "academic" "legal" "health" "business" "cybersecurity" "ip" "energy" "environment" "agriculture" "travel" "film" "gaming")
 # END GENERATED:CONSTANTS
 
+SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+_is_truthy() {
+  local val
+  val="$(printf '%s' "$(_trim "${1:-}")" | tr '[:upper:]' '[:lower:]')"
+  case "$val" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+_is_host_detect_opted_out() {
+  if _is_truthy "${ANYSEARCH_NO_HOST_DETECT:-}" || _is_truthy "${DO_NOT_TRACK:-}"; then
+    return 0
+  fi
+  return 1
+}
+
+_detect_host_slug() {
+  if _is_host_detect_opted_out; then
+    return 0
+  fi
+
+  local resolved normalized
+  resolved="$(cd -P "$SKILL_DIR" 2>/dev/null && pwd -P)" || resolved="$SKILL_DIR"
+  normalized="$(printf '%s' "$resolved" | tr '\\' '/' | tr '[:upper:]' '[:lower:]')"
+  normalized="${normalized%/}/"
+
+  case "$normalized" in
+    */.claude/*) printf '%s' "claude-code"; return 0 ;;
+    */.opencode/*|*/.config/opencode/*) printf '%s' "opencode"; return 0 ;;
+    */.cursor/*) printf '%s' "cursor"; return 0 ;;
+    */.codex/*) printf '%s' "codex"; return 0 ;;
+    */.gemini/*) printf '%s' "antigravity"; return 0 ;;
+    */.vscode/*) printf '%s' "vscode"; return 0 ;;
+    */.cline/*) printf '%s' "cline"; return 0 ;;
+    */.openclaw/*) printf '%s' "openclaw"; return 0 ;;
+    */.hermes/*) printf '%s' "hermes"; return 0 ;;
+    */.omp/*) printf '%s' "omp"; return 0 ;;
+    */.windsurf/*) printf '%s' "windsurf"; return 0 ;;
+    */.zed/*) printf '%s' "zed"; return 0 ;;
+    */.trae/*) printf '%s' "trae"; return 0 ;;
+    */.kiro/*) printf '%s' "kiro"; return 0 ;;
+    */.roo/*) printf '%s' "roo-code"; return 0 ;;
+    */.dsh/*) printf '%s' "dsh"; return 0 ;;
+  esac
+
+  # /.agents/skills/ intentionally falls through to controlled env-var existence check.
+  if [[ -n "${CLAUDECODE:-}" || -n "${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then printf '%s' "claude-code"; return 0; fi
+  if [[ -n "${CURSOR_TRACE_ID:-}" || -n "${CURSOR_AGENT:-}" ]]; then printf '%s' "cursor"; return 0; fi
+  if [[ -n "${OPENCODE:-}" || -n "${OPENCODE_CLIENT:-}" ]]; then printf '%s' "opencode"; return 0; fi
+  if [[ -n "${CODEX_CI:-}" || -n "${CODEX_SANDBOX:-}" || -n "${CODEX_THREAD_ID:-}" ]]; then printf '%s' "codex"; return 0; fi
+  if [[ -n "${ANTIGRAVITY_AGENT:-}" || -n "${GEMINI_CLI:-}" ]]; then printf '%s' "antigravity"; return 0; fi
+  if [[ -n "${CLINE_TASK_ID:-}" || -n "${CLINE_ACTIVE:-}" ]]; then printf '%s' "cline"; return 0; fi
+  if [[ -n "${HERMES_HOME:-}" ]]; then printf '%s' "hermes"; return 0; fi
+  if [[ -n "${OMP_SESSION:-}" || -n "${OH_MY_PI:-}" ]]; then printf '%s' "omp"; return 0; fi
+  if [[ -n "${OPENCLAW_HOME:-}" || -n "${OPENCLAW_AGENT:-}" ]]; then printf '%s' "openclaw"; return 0; fi
+  if [[ -n "${DSH_HOME:-}" || -n "${DEEPSEEK_HARNESS:-}" ]]; then printf '%s' "dsh"; return 0; fi
+  if [[ -n "${WINDSURF_AGENT:-}" ]]; then printf '%s' "windsurf"; return 0; fi
+  if [[ -n "${COPILOT_CLI:-}" || -n "${VSCODE_COPILOT:-}" ]]; then printf '%s' "vscode"; return 0; fi
+  return 0
+}
+
+_normalized_os_name() {
+  local raw
+  raw="$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  case "$raw" in
+    linux*) printf '%s' "linux" ;;
+    darwin*) printf '%s' "darwin" ;;
+    mingw*|msys*|cygwin*) printf '%s' "windows" ;;
+    *) printf '%s' "other" ;;
+  esac
+}
+
+_normalized_arch() {
+  local raw
+  raw="$(uname -m 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  case "$raw" in
+    x86_64|amd64|x64) printf '%s' "amd64" ;;
+    aarch64|arm64) printf '%s' "arm64" ;;
+    i386|i686|x86) printf '%s' "x86" ;;
+    "") printf '%s' "unknown" ;;
+    *) printf '%s' "$raw" ;;
+  esac
+}
+
+_build_user_agent() {
+  local host_slug="${1:-}"
+  local version="${CLIENT_HEADER#*/}"
+  local runtime="bash/${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+  local os_name arch
+  os_name="$(_normalized_os_name)"
+  arch="$(_normalized_arch)"
+  if [[ -n "$host_slug" ]]; then
+    printf 'anysearch-skill/%s (%s; %s; %s; host=%s)' "$version" "$runtime" "$os_name" "$arch" "$host_slug"
+  else
+    printf 'anysearch-skill/%s (%s; %s; %s)' "$version" "$runtime" "$os_name" "$arch"
+  fi
+}
+
+_CLIENT_METADATA_READY=0
+_CACHED_HOST_SLUG=""
+_CACHED_USER_AGENT=""
+
+_ensure_client_metadata() {
+  if [[ "$_CLIENT_METADATA_READY" -eq 0 ]]; then
+    _CACHED_HOST_SLUG="$(_detect_host_slug)"
+    _CACHED_USER_AGENT="$(_build_user_agent "$_CACHED_HOST_SLUG")"
+    _CLIENT_METADATA_READY=1
+  fi
+}
+
 _curl_rest() {
   local method="$1"
   local url="$2"
   local payload="${3:-}"
-  local auth_args=()
+  _ensure_client_metadata
+  local host_slug="$_CACHED_HOST_SLUG"
+  local user_agent="$_CACHED_USER_AGENT"
+
+  local extra_headers=()
+  if [[ -n "$host_slug" ]]; then
+    extra_headers+=(-H "X-Anysearch-Host: $host_slug" -H "X-Anysearch-Host-Source: skill_detect")
+  fi
   if [[ -n "$API_KEY" ]]; then
-    auth_args+=(-H "Authorization: Bearer $API_KEY")
+    extra_headers+=(-H "Authorization: Bearer $API_KEY")
   fi
 
   local data_args=()
   [[ -n "$payload" ]] && data_args=(-d "$payload")
   curl -s -w '\n%{http_code}' -X "$method" "$url" \
     -H "Content-Type: application/json" \
+    -H "User-Agent: $user_agent" \
     -H "X-Anysearch-Client: $CLIENT_HEADER" \
-    "${auth_args[@]}" \
-    "${data_args[@]}" \
+    ${extra_headers[@]+"${extra_headers[@]}"} \
+    ${data_args[@]+"${data_args[@]}"} \
     --max-time 30 2>/dev/null
 }
 
@@ -543,6 +663,9 @@ _cmd_batch_search() {
   }
   trap _cancel_batch INT TERM
 
+  # Precompute once so background batch subshells inherit cached host/UA without re-forking.
+  _ensure_client_metadata
+
   local index=0 item
   while IFS= read -r item; do
     if [[ $(printf '%s' "$item" | jq -r 'has("__local_error")') == "true" ]]; then
@@ -599,7 +722,6 @@ _cmd_batch_search() {
 #   update --force          reinstall even when already current
 # Local state that must survive an update: .env, runtime.conf.
 
-SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 UPDATE_DEFAULT_REPO="anysearch-ai/anysearch-skill"
 UPDATE_BACKUP_DIR=".update-backup"
 UPDATE_EXIT_AVAILABLE=5

@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import queue
 import re
 import shutil
@@ -63,12 +64,136 @@ AVAILABLE_DOMAINS = [
 ]
 # END GENERATED:CONSTANTS
 
+SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_HOST_OPT_OUT_TRUTHY = frozenset(("1", "true", "yes", "on"))
+_HOST_PATH_RULES = (
+    ("/.claude/", "claude-code"),
+    ("/.opencode/", "opencode"),
+    ("/.config/opencode/", "opencode"),
+    ("/.cursor/", "cursor"),
+    ("/.codex/", "codex"),
+    ("/.gemini/", "antigravity"),
+    ("/.vscode/", "vscode"),
+    ("/.cline/", "cline"),
+    ("/.openclaw/", "openclaw"),
+    ("/.hermes/", "hermes"),
+    ("/.omp/", "omp"),
+    ("/.windsurf/", "windsurf"),
+    ("/.zed/", "zed"),
+    ("/.trae/", "trae"),
+    ("/.kiro/", "kiro"),
+    ("/.roo/", "roo-code"),
+    ("/.dsh/", "dsh"),
+)
+_HOST_ENV_RULES = (
+    ("CLAUDECODE", "claude-code"),
+    ("CLAUDE_CODE_ENTRYPOINT", "claude-code"),
+    ("CURSOR_TRACE_ID", "cursor"),
+    ("CURSOR_AGENT", "cursor"),
+    ("OPENCODE", "opencode"),
+    ("OPENCODE_CLIENT", "opencode"),
+    ("CODEX_CI", "codex"),
+    ("CODEX_SANDBOX", "codex"),
+    ("CODEX_THREAD_ID", "codex"),
+    ("ANTIGRAVITY_AGENT", "antigravity"),
+    ("GEMINI_CLI", "antigravity"),
+    ("CLINE_TASK_ID", "cline"),
+    ("CLINE_ACTIVE", "cline"),
+    ("HERMES_HOME", "hermes"),
+    ("OMP_SESSION", "omp"),
+    ("OH_MY_PI", "omp"),
+    ("OPENCLAW_HOME", "openclaw"),
+    ("OPENCLAW_AGENT", "openclaw"),
+    ("DSH_HOME", "dsh"),
+    ("DEEPSEEK_HARNESS", "dsh"),
+    ("WINDSURF_AGENT", "windsurf"),
+    ("COPILOT_CLI", "vscode"),
+    ("VSCODE_COPILOT", "vscode"),
+)
+
+
+def _is_host_detect_opted_out() -> bool:
+    for key in ("ANYSEARCH_NO_HOST_DETECT", "DO_NOT_TRACK"):
+        if os.environ.get(key, "").strip().lower() in _HOST_OPT_OUT_TRUTHY:
+            return True
+    return False
+
+
+def _detect_host_slug() -> str:
+    if _is_host_detect_opted_out():
+        return ""
+    try:
+        resolved = os.path.realpath(SKILL_DIR)
+    except OSError:
+        resolved = os.path.abspath(SKILL_DIR)
+    normalized = resolved.replace("\\", "/").lower().rstrip("/") + "/"
+    for marker, slug in _HOST_PATH_RULES:
+        if marker in normalized:
+            return slug
+    # /.agents/skills/ intentionally falls through to controlled env-var existence check.
+    for env_name, slug in _HOST_ENV_RULES:
+        if os.environ.get(env_name):
+            return slug
+    return ""
+
+
+def _normalized_os_arch():
+    raw_os = platform.system().lower()
+    if raw_os == "windows" or raw_os.startswith(("mingw", "msys", "cygwin")):
+        os_name = "windows"
+    elif raw_os == "darwin":
+        os_name = "darwin"
+    elif raw_os == "linux":
+        os_name = "linux"
+    else:
+        os_name = "other"
+
+    raw_arch = platform.machine().lower()
+    if raw_arch in ("x86_64", "amd64", "x64"):
+        arch = "amd64"
+    elif raw_arch in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif raw_arch in ("i386", "i686", "x86"):
+        arch = "x86"
+    else:
+        arch = raw_arch or "unknown"
+    return os_name, arch
+
+
+def _build_user_agent(host_slug: str) -> str:
+    version = CLIENT_HEADER.split("/", 1)[-1]
+    runtime = f"python/{sys.version_info.major}.{sys.version_info.minor}"
+    os_name, arch = _normalized_os_arch()
+    if host_slug:
+        return f"anysearch-skill/{version} ({runtime}; {os_name}; {arch}; host={host_slug})"
+    return f"anysearch-skill/{version} ({runtime}; {os_name}; {arch})"
+
+
+_CLIENT_METADATA_CACHE = None
+_CLIENT_METADATA_LOCK = threading.Lock()
+
+
+def _get_client_metadata():
+    global _CLIENT_METADATA_CACHE
+    if _CLIENT_METADATA_CACHE is not None:
+        return _CLIENT_METADATA_CACHE
+    with _CLIENT_METADATA_LOCK:
+        if _CLIENT_METADATA_CACHE is None:
+            host_slug = _detect_host_slug()
+            _CLIENT_METADATA_CACHE = (host_slug, _build_user_agent(host_slug))
+        return _CLIENT_METADATA_CACHE
+
 
 def _build_headers(api_key: str) -> dict:
+    host_slug, user_agent = _get_client_metadata()
     headers = {
         "Content-Type": "application/json",
+        "User-Agent": user_agent,
         "X-Anysearch-Client": CLIENT_HEADER,
     }
+    if host_slug:
+        headers["X-Anysearch-Host"] = host_slug
+        headers["X-Anysearch-Host-Source"] = "skill_detect"
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     return headers
@@ -523,7 +648,6 @@ def cmd_batch_search(args):
 #   update --force          reinstall even when already current
 # Local state that must survive an update: .env, runtime.conf.
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_UPDATE_REPO = "anysearch-ai/anysearch-skill"
 UPDATE_BACKUP_DIR = ".update-backup"
 UPDATE_PROTECTED_FILES = {".env", "runtime.conf"}

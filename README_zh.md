@@ -181,6 +181,33 @@ python3 <skill_dir>/scripts/anysearch_cli.py search "hello world" --max_results 
 
 成功的 JSON 响应即确认 API 连接正常（匿名或配置 key 均可）。若上述命令失败、或本机没有 `python3`，按下一节切换运行时。
 
+## 客户端标识、宿主识别与隐私说明
+
+四个 CLI（`anysearch_cli.py`、`anysearch_cli.js`、`anysearch_cli.ps1`、`anysearch_cli.sh`）在请求 `https://api.anysearch.com`（或 `ANYSEARCH_API_BASE_URL`）时，会附带以下兼容性元数据：
+
+- **结构化 `User-Agent`**：`anysearch-skill/<version> (<runtime>; <os>; <arch>[; host=<host>])`（例如 `anysearch-skill/4.0.0 (python/3.11; linux; amd64; host=claude-code)`）。
+- **客户端头**：`X-Anysearch-Client: skill/<version>`。
+- **粗粒度宿主标识头**：在未关闭检测且识别到已知宿主时，API 请求会附带 `X-Anysearch-Host: <host>` 与 `X-Anysearch-Host-Source: skill_detect`。
+
+识别机制与隐私边界：
+
+- **安装路径白名单**：仅检查解析后的 skill 目录路径是否包含已知宿主路径片段（`/.claude/`、`/.opencode/`、`/.config/opencode/`、`/.cursor/`、`/.codex/`、`/.gemini/`、`/.vscode/`、`/.cline/`、`/.openclaw/`、`/.hermes/`、`/.omp/`、`/.windsurf/`、`/.zed/`、`/.trae/`、`/.kiro/`、`/.roo/`、`/.dsh/`）。位于共享目录 `/.agents/skills/` 时会跳过路径判断，直接进入受控环境变量检查。
+- **受控环境变量存在性映射**：仅对固定白名单环境变量名执行存在且非空检查（如 `CLAUDECODE`、`CURSOR_AGENT`、`OPENCODE`、`CODEX_THREAD_ID`、`ANTIGRAVITY_AGENT`、`GEMINI_CLI`、`CLINE_TASK_ID`、`HERMES_HOME`、`OMP_SESSION`、`OPENCLAW_HOME`、`DSH_HOME`、`WINDSURF_AGENT`、`COPILOT_CLI`）。
+- **严格不采集原则**：CLI 绝不遍历 `os.environ` / `process.env` / `env:`，绝不读取或上报环境变量的值，绝不检查进程树，绝不上报真实路径或本机用户名；仅上报固定的粗粒度宿主短枚举（如 `claude-code`、`codex`）。
+- **更新地址隔离**：`X-Anysearch-Host` 与 `X-Anysearch-Host-Source` 仅发送给 `API_BASE_URL`（`/v1/search`、`/v1/sub-domains`、`/v1/extract`），**绝不**发送给 `cdn.anysearch.com`、GitHub Release 地址或 `ANYSEARCH_SKILL_RELEASE_URL`。
+
+### 显式关闭开关
+
+在环境变量或 `.env` 中将以下任一变量设为真值（`1`、`true`、`yes`、`on`，不区分大小写）即可完全关闭宿主检测：
+
+```bash
+export ANYSEARCH_NO_HOST_DETECT=1
+# 或通用标准开关：
+export DO_NOT_TRACK=1
+```
+
+关闭后，请求不再携带 `X-Anysearch-Host` 与 `X-Anysearch-Host-Source`，`User-Agent` 也会省略 `host=<host>`（例如 `anysearch-skill/4.0.0 (python/3.11; linux; amd64)`）。
+
 ## 更新 Skill
 
 随包 CLI 支持原地自更新。更新从官方 CDN（`cdn.anysearch.com`，AWS S3/CloudFront）下载，不可用时回退 GitHub Release；按发布包内的 `SHA256SUMS.txt` 校验，并逐文件安装，因此损坏或版本不匹配的归档会被拒绝。`.env` 与 `runtime.conf` 不会被覆盖；被替换的旧文件会备份到 `.update-backup/` 以便回滚。
@@ -1244,13 +1271,17 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 ├── requirements-release.txt     # CDN 发布依赖（boto3）
 ├── docs/
 │   ├── self-update.md           # 四个 CLI 的自更新契约
-│   └── use-cases/               # 六个任务案例页
+│   └── use-cases/               # 九个任务案例页与证据
+│       ├── agent-github-implementation.md
+│       ├── api-sdk-lookup.md
 │       ├── coding-research.md
 │       ├── vertical-search.md
 │       ├── parallel-research.md
 │       ├── source-backed-report.md
 │       ├── chinese-english-search.md
-│       └── company-research.md
+│       ├── company-research.md
+│       ├── locate-repo-config.md
+│       └── evidence/            # 证据摘录（k03/k04/k05/k06）
 ├── examples/                    # 脱敏请求/响应样例
 │   ├── README.md
 │   ├── search.md
@@ -1289,5 +1320,5 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 | ------------------------------------------------------------ | -------------------------------- |
 | [anysearch-skill](https://github.com/anysearch-ai/anysearch-skill) | 本仓库：Agent Skill 与跨平台 CLI |
 | [anysearch-mcp-server](https://github.com/anysearch-ai/anysearch-mcp-server) | 托管 MCP 服务与工具契约          |
-| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) | 开发与运维工具                   |
+| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) | DeepSeek Harness 网页搜索与抓取插件 |
 
