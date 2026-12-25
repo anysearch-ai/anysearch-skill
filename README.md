@@ -1246,13 +1246,17 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 ├── requirements-release.txt     # CDN publishing dependency (boto3)
 ├── docs/
 │   ├── self-update.md           # Self-update contract for the four CLIs
-│   └── use-cases/               # Six task case pages
+│   └── use-cases/               # Nine task case pages + evidence
+│       ├── agent-github-implementation.md
+│       ├── api-sdk-lookup.md
 │       ├── coding-research.md
 │       ├── vertical-search.md
 │       ├── parallel-research.md
 │       ├── source-backed-report.md
 │       ├── chinese-english-search.md
-│       └── company-research.md
+│       ├── company-research.md
+│       ├── locate-repo-config.md
+│       └── evidence/            # Evidence excerpts (k03/k04/k05/k06)
 ├── examples/                    # Sanitized request/response samples
 │   ├── README.md
 │   ├── search.md
@@ -1291,4 +1295,4 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 | ------------------------------------------------------------------- | -------------------------------------------- |
 | [anysearch-skill](https://github.com/anysearch-ai/anysearch-skill)  | This repo: agent skill and cross-platform CLI |
 | [anysearch-mcp-server](https://github.com/anysearch-ai/anysearch-mcp-server) | Hosted MCP service and tool contract     |
-| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh)     | Development and ops tooling                  |
+| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh)     | DeepSeek Harness web search and fetch plugin |

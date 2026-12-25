@@ -1244,13 +1244,17 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 ├── requirements-release.txt     # CDN 发布依赖（boto3）
 ├── docs/
 │   ├── self-update.md           # 四个 CLI 的自更新契约
-│   └── use-cases/               # 六个任务案例页
+│   └── use-cases/               # 九个任务案例页与证据
+│       ├── agent-github-implementation.md
+│       ├── api-sdk-lookup.md
 │       ├── coding-research.md
 │       ├── vertical-search.md
 │       ├── parallel-research.md
 │       ├── source-backed-report.md
 │       ├── chinese-english-search.md
-│       └── company-research.md
+│       ├── company-research.md
+│       ├── locate-repo-config.md
+│       └── evidence/            # 证据摘录（k03/k04/k05/k06）
 ├── examples/                    # 脱敏请求/响应样例
 │   ├── README.md
 │   ├── search.md
@@ -1289,5 +1293,5 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 | ------------------------------------------------------------ | -------------------------------- |
 | [anysearch-skill](https://github.com/anysearch-ai/anysearch-skill) | 本仓库：Agent Skill 与跨平台 CLI |
 | [anysearch-mcp-server](https://github.com/anysearch-ai/anysearch-mcp-server) | 托管 MCP 服务与工具契约          |
-| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) | 开发与运维工具                   |
+| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) | DeepSeek Harness 网页搜索与抓取插件 |
 
