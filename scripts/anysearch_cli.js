@@ -153,14 +153,24 @@ class ApiError extends Error {
   }
 }
 
+let cachedClientMetadata = null;
+
+function getClientMetadata() {
+  if (cachedClientMetadata === null) {
+    const hostSlug = detectHostSlug();
+    cachedClientMetadata = { hostSlug, userAgent: buildUserAgent(hostSlug) };
+  }
+  return cachedClientMetadata;
+}
+
 function restRequest(method, endpointPath, apikey, payload = undefined, params = []) {
   const urlObj = new URL(API_BASE_URL + endpointPath);
   for (const [key, value] of params) urlObj.searchParams.append(key, value);
   const body = payload === undefined ? "" : JSON.stringify(payload);
-  const hostSlug = detectHostSlug();
+  const { hostSlug, userAgent } = getClientMetadata();
   const headers = {
     "Content-Type": "application/json",
-    "User-Agent": buildUserAgent(hostSlug),
+    "User-Agent": userAgent,
     "X-Anysearch-Client": CLIENT_HEADER,
   };
   if (hostSlug) {

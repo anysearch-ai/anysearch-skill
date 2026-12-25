@@ -169,11 +169,26 @@ def _build_user_agent(host_slug: str) -> str:
     return f"anysearch-skill/{version} ({runtime}; {os_name}; {arch})"
 
 
+_CLIENT_METADATA_CACHE = None
+_CLIENT_METADATA_LOCK = threading.Lock()
+
+
+def _get_client_metadata():
+    global _CLIENT_METADATA_CACHE
+    if _CLIENT_METADATA_CACHE is not None:
+        return _CLIENT_METADATA_CACHE
+    with _CLIENT_METADATA_LOCK:
+        if _CLIENT_METADATA_CACHE is None:
+            host_slug = _detect_host_slug()
+            _CLIENT_METADATA_CACHE = (host_slug, _build_user_agent(host_slug))
+        return _CLIENT_METADATA_CACHE
+
+
 def _build_headers(api_key: str) -> dict:
-    host_slug = _detect_host_slug()
+    host_slug, user_agent = _get_client_metadata()
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": _build_user_agent(host_slug),
+        "User-Agent": user_agent,
         "X-Anysearch-Client": CLIENT_HEADER,
     }
     if host_slug:

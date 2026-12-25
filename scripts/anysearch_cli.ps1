@@ -193,6 +193,19 @@ function Get-StructuredUserAgent {
     return "anysearch-skill/$version ($runtime; $osName; $arch)"
 }
 
+$script:ClientMetadataInitialized = $false
+$script:CachedHostSlug = ""
+$script:CachedUserAgent = ""
+
+function Get-ClientMetadata {
+    if (-not $script:ClientMetadataInitialized) {
+        $script:CachedHostSlug = Get-DetectedHostSlug
+        $script:CachedUserAgent = Get-StructuredUserAgent $script:CachedHostSlug
+        $script:ClientMetadataInitialized = $true
+    }
+    return @($script:CachedHostSlug, $script:CachedUserAgent)
+}
+
 function New-ApiHttpClient {
     param(
         [string]$ApiKey
@@ -202,8 +215,9 @@ function New-ApiHttpClient {
     $handler.AllowAutoRedirect = $false
     $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(30)
-    $hostSlug = Get-DetectedHostSlug
-    $ua = Get-StructuredUserAgent $hostSlug
+    $meta = Get-ClientMetadata
+    $hostSlug = $meta[0]
+    $ua = $meta[1]
     [void]$client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $ua)
     $client.DefaultRequestHeaders.Add("X-Anysearch-Client", $CLIENT_HEADER)
     if ($hostSlug) {

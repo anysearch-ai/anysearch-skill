@@ -234,13 +234,25 @@ _build_user_agent() {
   fi
 }
 
+_CLIENT_METADATA_READY=0
+_CACHED_HOST_SLUG=""
+_CACHED_USER_AGENT=""
+
+_ensure_client_metadata() {
+  if [[ "$_CLIENT_METADATA_READY" -eq 0 ]]; then
+    _CACHED_HOST_SLUG="$(_detect_host_slug)"
+    _CACHED_USER_AGENT="$(_build_user_agent "$_CACHED_HOST_SLUG")"
+    _CLIENT_METADATA_READY=1
+  fi
+}
+
 _curl_rest() {
   local method="$1"
   local url="$2"
   local payload="${3:-}"
-  local host_slug user_agent
-  host_slug="$(_detect_host_slug)"
-  user_agent="$(_build_user_agent "$host_slug")"
+  _ensure_client_metadata
+  local host_slug="$_CACHED_HOST_SLUG"
+  local user_agent="$_CACHED_USER_AGENT"
 
   local extra_headers=()
   if [[ -n "$host_slug" ]]; then
@@ -650,6 +662,9 @@ _cmd_batch_search() {
     exit 130
   }
   trap _cancel_batch INT TERM
+
+  # Precompute once so background batch subshells inherit cached host/UA without re-forking.
+  _ensure_client_metadata
 
   local index=0 item
   while IFS= read -r item; do
