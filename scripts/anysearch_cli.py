@@ -6,9 +6,11 @@ import hashlib
 import io
 import json
 import os
+import platform
 import queue
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -65,10 +67,14 @@ AVAILABLE_DOMAINS = [
 
 
 def _build_headers(api_key: str) -> dict:
+    agent_slug, user_agent = _get_client_metadata()
     headers = {
         "Content-Type": "application/json",
+        "User-Agent": user_agent,
         "X-Anysearch-Client": CLIENT_HEADER,
     }
+    if agent_slug:
+        headers["X-Anysearch-Agent"] = agent_slug
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     return headers
@@ -161,7 +167,7 @@ def _format_search_response(envelope: dict) -> str:
         if result.get("url"):
             lines.append(f"- **URL**: {result['url']}")
         published_at = result.get("published_at")
-        if published_at:
+        if published_at and str(published_at).strip().lower() != "unknown":
             lines.append(f"- **Published**: {published_at}")
         description = result.get("content") or result.get("snippet")
         if description:
@@ -515,6 +521,90 @@ def cmd_batch_search(args):
     print("\n".join(output))
 
 
+SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _match_agent_path(path_value: str) -> str:
+    normalized = path_value.replace("\\", "/").lower().rstrip("/") + "/"
+    rules = {
+        "/.claude/": "claude-code", "/.config/opencode/": "opencode",
+        "/.gemini/antigravity/": "antigravity", "/.gemini/config/": "antigravity",
+        "/.gemini/": "gemini-cli", "/.codeium/windsurf/": "windsurf", "/.roo/": "roo-code",
+    }
+    for slug in (
+        "opencode", "cursor", "codex", "antigravity", "vscode", "copilot", "cline",
+        "openclaw", "hermes", "omp", "windsurf", "workbuddy", "zed", "trae", "kiro", "dsh",
+    ):
+        rules[f"/.{slug}/"] = slug
+    best = (-1, -1, "")
+    for marker, slug in rules.items():
+        pos = normalized.rfind(marker)
+        if pos >= 0:
+            candidate = (pos + len(marker), len(marker), slug)
+            if candidate[:2] > best[:2]:
+                best = candidate
+    return best[2]
+
+
+def _resolve_agent() -> str:
+    candidates = [os.path.abspath(SKILL_DIR)]
+    try:
+        resolved = os.path.realpath(SKILL_DIR)
+        if resolved not in candidates:
+            candidates.append(resolved)
+    except OSError:
+        pass
+    for candidate in candidates:
+        slug = _match_agent_path(candidate)
+        if slug:
+            return slug
+    return ""
+
+
+def _normalized_os_arch():
+    raw_os = platform.system().lower()
+    if raw_os == "windows" or raw_os.startswith(("mingw", "msys", "cygwin")):
+        os_name = "windows"
+    elif raw_os == "darwin":
+        os_name = "darwin"
+    elif raw_os == "linux":
+        os_name = "linux"
+    else:
+        os_name = "other"
+
+    raw_arch = platform.machine().lower()
+    if raw_arch in ("x86_64", "amd64", "x64"):
+        arch = "amd64"
+    elif raw_arch in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif raw_arch in ("i386", "i686", "x86"):
+        arch = "x86"
+    else:
+        arch = raw_arch or "unknown"
+    return os_name, arch
+
+
+def _build_user_agent() -> str:
+    version = CLIENT_HEADER.split("/", 1)[-1]
+    runtime = f"python/{sys.version_info.major}.{sys.version_info.minor}"
+    os_name, arch = _normalized_os_arch()
+    return f"anysearch-skill/{version} ({runtime}; {os_name}; {arch})"
+
+
+_CLIENT_METADATA_CACHE = None
+_CLIENT_METADATA_LOCK = threading.Lock()
+
+
+def _get_client_metadata():
+    global _CLIENT_METADATA_CACHE
+    if _CLIENT_METADATA_CACHE is not None:
+        return _CLIENT_METADATA_CACHE
+    with _CLIENT_METADATA_LOCK:
+        if _CLIENT_METADATA_CACHE is None:
+            _CLIENT_METADATA_CACHE = (_resolve_agent(), _build_user_agent())
+        return _CLIENT_METADATA_CACHE
+
+
 # --- Self-update ---------------------------------------------------------
 # Contract shared by all four CLIs (see docs/self-update.md):
 #   update --check          read-only; exit 5 when a newer release exists
@@ -523,11 +613,24 @@ def cmd_batch_search(args):
 #   update --force          reinstall even when already current
 # Local state that must survive an update: .env, runtime.conf.
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_UPDATE_REPO = "anysearch-ai/anysearch-skill"
 UPDATE_BACKUP_DIR = ".update-backup"
 UPDATE_PROTECTED_FILES = {".env", "runtime.conf"}
 UPDATE_PROTECTED_DIRS = {".git", ".update-backup", "__pycache__", ".idea"}
+UPDATE_ALLOWED_FILES = {
+    "SKILL.md",
+    "SHA256SUMS.txt",
+    "requirements.txt",
+    ".env.example",
+    "LICENSE",
+    "NOTICE",
+    "scripts/anysearch_cli.py",
+    "scripts/anysearch_cli.js",
+    "scripts/anysearch_cli.ps1",
+    "scripts/anysearch_cli.sh",
+    "scripts/shared/constants.json",
+    "scripts/shared/doc_spec.md",
+}
 UPDATE_EXIT_AVAILABLE = 5
 
 
@@ -674,6 +777,9 @@ def _extract_release(archive, destination):
         for info in bundle.infolist():
             if info.is_dir():
                 continue
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"Release archive contains a symlink: {info.filename}")
             normalized = os.path.normpath(info.filename)
             target = os.path.abspath(os.path.join(destination, normalized))
             if os.path.isabs(normalized) or normalized == ".." or not target.startswith(os.path.abspath(destination) + os.sep):
@@ -681,9 +787,9 @@ def _extract_release(archive, destination):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with bundle.open(info) as source, open(target, "wb") as handle:
                 shutil.copyfileobj(source, handle)
-            mode = (info.external_attr >> 16) & 0o777
-            if mode:
-                os.chmod(target, mode)
+            permissions = mode & 0o777
+            if permissions:
+                os.chmod(target, permissions)
 
 
 def _find_release_root(extracted):
@@ -735,6 +841,8 @@ def _release_files(root):
             if relative in UPDATE_PROTECTED_FILES:
                 continue
             if relative.split("/", 1)[0] in UPDATE_PROTECTED_DIRS:
+                continue
+            if relative not in UPDATE_ALLOWED_FILES:
                 continue
             yield relative
 

@@ -61,15 +61,21 @@ function restRequest(method, endpointPath, apikey, payload = undefined, params =
   const urlObj = new URL(API_BASE_URL + endpointPath);
   for (const [key, value] of params) urlObj.searchParams.append(key, value);
   const body = payload === undefined ? "" : JSON.stringify(payload);
+  const { agentSlug, userAgent } = getClientMetadata();
+  const headers = {
+    "Content-Type": "application/json",
+    "User-Agent": userAgent,
+    "X-Anysearch-Client": CLIENT_HEADER,
+  };
+  if (agentSlug) {
+    headers["X-Anysearch-Agent"] = agentSlug;
+  }
   const options = {
     hostname: urlObj.hostname,
     port: urlObj.port || undefined,
     path: urlObj.pathname + urlObj.search,
     method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Anysearch-Client": CLIENT_HEADER,
-    },
+    headers,
   };
   if (body) options.headers["Content-Length"] = Buffer.byteLength(body);
   if (apikey) {
@@ -128,11 +134,16 @@ function formatSearchResponse(envelope) {
   const results = data.results || [];
   const metadata = data.metadata || {};
   if (!results.length) return "No relevant results found.";
-  const lines = [`## Search Results (${metadata.total_results ?? results.length} results, ${metadata.search_time_ms ?? 0}ms)`, ""];
+  const totalResults = metadata.total_results != null ? metadata.total_results : results.length;
+  const searchTimeMs = metadata.search_time_ms != null ? metadata.search_time_ms : 0;
+  const lines = [`## Search Results (${totalResults} results, ${searchTimeMs}ms)`, ""];
   results.forEach((result, index) => {
     lines.push(`### ${index + 1}. ${result.title || "(Untitled)"}`);
     if (result.url) lines.push(`- **URL**: ${result.url}`);
-    if (result.published_at) lines.push(`- **Published**: ${result.published_at}`);
+    const publishedAt = result.published_at;
+    if (publishedAt && String(publishedAt).trim().toLowerCase() !== "unknown") {
+      lines.push(`- **Published**: ${publishedAt}`);
+    }
     const description = result.content || result.snippet;
     if (description) lines.push(`- ${description}`);
     lines.push("");
@@ -183,7 +194,7 @@ function normalizeSearchItem(item) {
   const normalized = { query: item.query };
   const tag = item.tag || item.sub_domain;
   if (tag) normalized.tag = tag;
-  let params = Object.hasOwn(item, "params") ? item.params : item.sub_domain_params;
+  let params = Object.prototype.hasOwnProperty.call(item, "params") ? item.params : item.sub_domain_params;
   if (typeof params === "string") params = parseSubDomainParams(params);
   if (params) normalized.params = params;
   for (const key of ["zone", "language"]) if (item[key]) normalized[key] = item[key];
@@ -438,6 +449,94 @@ async function cmdBatchSearch(opts) {
   console.log(output.join("\n"));
 }
 
+const SKILL_DIR = path.resolve(__dirname, "..");
+
+function matchAgentPath(pathValue) {
+  const normalized = pathValue.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "") + "/";
+  const rules = [
+    ["/.claude/", "claude-code"], ["/.config/opencode/", "opencode"],
+    ["/.gemini/antigravity/", "antigravity"], ["/.gemini/config/", "antigravity"],
+    ["/.gemini/", "gemini-cli"], ["/.codeium/windsurf/", "windsurf"], ["/.roo/", "roo-code"],
+  ];
+  for (const slug of [
+    "opencode", "cursor", "codex", "antigravity", "vscode", "copilot", "cline",
+    "openclaw", "hermes", "omp", "windsurf", "workbuddy", "zed", "trae", "kiro", "dsh",
+  ]) {
+    rules.push([`/.${slug}/`, slug]);
+  }
+  let bestEnd = -1;
+  let bestLen = -1;
+  let bestSlug = "";
+  for (const [marker, slug] of rules) {
+    const pos = normalized.lastIndexOf(marker);
+    if (pos >= 0) {
+      const endPos = pos + marker.length;
+      if (endPos > bestEnd || (endPos === bestEnd && marker.length > bestLen)) {
+        bestEnd = endPos;
+        bestLen = marker.length;
+        bestSlug = slug;
+      }
+    }
+  }
+  return bestSlug;
+}
+
+function resolveAgent() {
+  const candidates = [];
+  if (process.argv[1]) {
+    try {
+      if (fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename)) {
+        candidates.push(path.resolve(process.argv[1], "..", ".."));
+      }
+    } catch (_) {
+      // Ignore realpath errors on argv[1] and fall back to SKILL_DIR.
+    }
+  }
+  const skillDirAbs = path.resolve(SKILL_DIR);
+  if (!candidates.includes(skillDirAbs)) candidates.push(skillDirAbs);
+  try {
+    const resolved = fs.realpathSync(SKILL_DIR);
+    if (!candidates.includes(resolved)) candidates.push(resolved);
+  } catch (_) {
+    // Ignore realpath errors and fall back to the resolved logical path.
+  }
+  for (const candidate of candidates) {
+    const slug = matchAgentPath(candidate);
+    if (slug) return slug;
+  }
+  return "";
+}
+
+function normalizedOsArch() {
+  let osName = "other";
+  if (process.platform === "win32") osName = "windows";
+  else if (process.platform === "darwin") osName = "darwin";
+  else if (process.platform === "linux") osName = "linux";
+
+  const rawArch = os.arch().toLowerCase();
+  let arch = rawArch || "unknown";
+  if (rawArch === "x64" || rawArch === "x86_64" || rawArch === "amd64") arch = "amd64";
+  else if (rawArch === "arm64" || rawArch === "aarch64") arch = "arm64";
+  else if (rawArch === "ia32" || rawArch === "x32" || rawArch === "x86" || rawArch === "i386" || rawArch === "i686") arch = "x86";
+  return [osName, arch];
+}
+
+function buildUserAgent() {
+  const version = CLIENT_HEADER.split("/")[1];
+  const nodeMajor = process.versions.node.split(".")[0];
+  const [osName, arch] = normalizedOsArch();
+  return `anysearch-skill/${version} (node/${nodeMajor}; ${osName}; ${arch})`;
+}
+
+let cachedClientMetadata = null;
+
+function getClientMetadata() {
+  if (cachedClientMetadata === null) {
+    cachedClientMetadata = { agentSlug: resolveAgent(), userAgent: buildUserAgent() };
+  }
+  return cachedClientMetadata;
+}
+
 // --- Self-update ---------------------------------------------------------
 // Contract shared by all four CLIs (see docs/self-update.md):
 //   update --check          read-only; exit 5 when a newer release exists
@@ -446,11 +545,24 @@ async function cmdBatchSearch(opts) {
 //   update --force          reinstall even when already current
 // Local state that must survive an update: .env, runtime.conf.
 
-const SKILL_DIR = path.resolve(__dirname, "..");
 const UPDATE_DEFAULT_REPO = "anysearch-ai/anysearch-skill";
 const UPDATE_BACKUP_DIR = ".update-backup";
 const UPDATE_PROTECTED_FILES = new Set([".env", "runtime.conf"]);
 const UPDATE_PROTECTED_DIRS = new Set([".git", ".update-backup", "__pycache__", ".idea"]);
+const UPDATE_ALLOWED_FILES = new Set([
+  "SKILL.md",
+  "SHA256SUMS.txt",
+  "requirements.txt",
+  ".env.example",
+  "LICENSE",
+  "NOTICE",
+  "scripts/anysearch_cli.py",
+  "scripts/anysearch_cli.js",
+  "scripts/anysearch_cli.ps1",
+  "scripts/anysearch_cli.sh",
+  "scripts/shared/constants.json",
+  "scripts/shared/doc_spec.md",
+]);
 const UPDATE_EXIT_AVAILABLE = 5;
 
 function readSkillVersion(file) {
@@ -648,6 +760,57 @@ async function downloadRelease(release, destination) {
   }
 }
 
+function zipEntries(zipPath) {
+  const data = fs.readFileSync(zipPath);
+  if (data.length < 22) throw new Error("Release archive is not a valid ZIP");
+  const min = Math.max(0, data.length - 22 - 0xFFFF);
+  let eocd = -1;
+  for (let offset = data.length - 22; offset >= min; offset -= 1) {
+    if (data.readUInt32LE(offset) === 0x06054b50) { eocd = offset; break; }
+  }
+  if (eocd < 0) throw new Error("Release archive is not a valid ZIP");
+  const count = data.readUInt16LE(eocd + 10);
+  const cdOffset = data.readUInt32LE(eocd + 16);
+  if (count === 0xFFFF || cdOffset === 0xFFFFFFFF) {
+    throw new Error("ZIP64 release archives are not supported");
+  }
+  let offset = cdOffset;
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > data.length || data.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error("Release archive has an invalid central directory");
+    }
+    const flags = data.readUInt16LE(offset + 8);
+    const nameLength = data.readUInt16LE(offset + 28);
+    const extraLength = data.readUInt16LE(offset + 30);
+    const commentLength = data.readUInt16LE(offset + 32);
+    const externalAttributes = data.readUInt32LE(offset + 38);
+    const nameStart = offset + 46;
+    const nameEnd = nameStart + nameLength;
+    if (nameEnd > data.length) throw new Error("Release archive has an invalid file name");
+    const name = data.subarray(nameStart, nameEnd).toString((flags & 0x800) ? "utf8" : "latin1");
+    entries.push({ name, externalAttributes });
+    offset = nameEnd + extraLength + commentLength;
+  }
+  return entries;
+}
+
+function validateZipArchive(zipPath) {
+  for (const entry of zipEntries(zipPath)) {
+    const name = String(entry.name || "").replace(/\\/g, "/");
+    if (!name || name.startsWith("/") || /^[A-Za-z]:/.test(name) || name.includes("\0")) {
+      throw new Error(`Unsafe path in release archive: ${entry.name}`);
+    }
+    if (name.split("/").includes("..")) {
+      throw new Error(`Unsafe path in release archive: ${entry.name}`);
+    }
+    const mode = (entry.externalAttributes >>> 16) & 0xF000;
+    if (mode === 0xA000) {
+      throw new Error(`Release archive contains a symlink: ${entry.name}`);
+    }
+  }
+}
+
 function extractZip(zipPath, destination) {
   const quote = (value) => `'${value.replace(/'/g, "''")}'`;
   const attempts = process.platform === "win32"
@@ -718,6 +881,7 @@ function walkReleaseFiles(root, current = root, output = []) {
       const relative = path.relative(root, full).split(path.sep).join("/");
       if (UPDATE_PROTECTED_FILES.has(relative)) continue;
       if (UPDATE_PROTECTED_DIRS.has(relative.split("/")[0])) continue;
+      if (!UPDATE_ALLOWED_FILES.has(relative)) continue;
       output.push(relative);
     }
   }
@@ -882,6 +1046,7 @@ async function cmdUpdate(opts) {
   try {
     const archive = path.join(workdir, "release.zip");
     await downloadRelease(release, archive);
+    validateZipArchive(archive);
     const extracted = path.join(workdir, "release");
     fs.mkdirSync(extracted);
     extractZip(archive, extracted);

@@ -111,14 +111,14 @@ unzip anysearch-skill.zip
 
 ## API Key 配置
 
-API key **是可选项，但强烈建议配置**。没有 key 时，仍可通过匿名访问使用全部搜索/提取功能，只是**速率限制和配额较低**。
+API key **是可选项，但强烈建议配置**。没有 key 时，仍可通过匿名访问使用全部搜索/提取功能，只是**速率限制和配额较低**；注册并配置 API key 后可按以下账户档位使用：
 
-| 维度          | 匿名访问（Free） | 配置 API Key（Pro）          | 配置API Key（企业版）        |
-| ------------- | ---------------- | ---------------------------- | ---------------------------- |
-| 可用能力      | 全部搜索/提取    | 全部搜索/提取                | 全部搜索/提取                |
-| 速率限制      | 最高 10 QPS      | 最高 20 QPS                  | 企业级速率限制               |
-| 配额          | 每日 1,000 次    | 额度不过期，可叠加           | API 调用额度定制             |
-| 无效/过期 key | —                | 返回 401/403，不自动回退匿名 | 返回 401/403，不自动回退匿名 |
+| 维度          | Free                         | Pro                          | Enterprise                   |
+| ------------- | ---------------------------- | ---------------------------- | ---------------------------- |
+| 可用能力      | 全部搜索/提取                | 全部搜索/提取                | 全部搜索/提取                |
+| 速率限制      | 最高 10 QPS                  | 最高 20 QPS                  | 企业级速率限制               |
+| 配额          | 每日 1,000 次                | 额度不过期，可叠加           | API 调用额度定制             |
+| 无效/过期 key | 返回 401/403，不自动回退匿名 | 返回 401/403，不自动回退匿名 | 返回 401/403，不自动回退匿名 |
 
 ### 获取 API Key
 
@@ -1244,13 +1244,17 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 ├── requirements-release.txt     # CDN 发布依赖（boto3）
 ├── docs/
 │   ├── self-update.md           # 四个 CLI 的自更新契约
-│   └── use-cases/               # 六个任务案例页
+│   └── use-cases/               # 九个任务案例页与证据
+│       ├── agent-github-implementation.md
+│       ├── api-sdk-lookup.md
 │       ├── coding-research.md
 │       ├── vertical-search.md
 │       ├── parallel-research.md
 │       ├── source-backed-report.md
 │       ├── chinese-english-search.md
-│       └── company-research.md
+│       ├── company-research.md
+│       ├── locate-repo-config.md
+│       └── evidence/            # 证据摘录（k03/k04/k05/k06）
 ├── examples/                    # 脱敏请求/响应样例
 │   ├── README.md
 │   ├── search.md
@@ -1289,5 +1293,5 @@ anysearch/                       # 安装时由 anysearch-skill 重命名而来�
 | ------------------------------------------------------------ | -------------------------------- |
 | [anysearch-skill](https://github.com/anysearch-ai/anysearch-skill) | 本仓库：Agent Skill 与跨平台 CLI |
 | [anysearch-mcp-server](https://github.com/anysearch-ai/anysearch-mcp-server) | 托管 MCP 服务与工具契约          |
-| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) | 开发与运维工具                   |
+| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh) | DeepSeek Harness 网页搜索与抓取插件 |
 

@@ -86,6 +86,8 @@ class Handler(BaseHTTPRequestHandler):
             "query": parse_qs(parsed.query),
             "body": body,
             "client": self.headers.get("X-Anysearch-Client"),
+            "user_agent": self.headers.get("User-Agent"),
+            "agent": self.headers.get("X-Anysearch-Agent"),
             "authorization": self.headers.get("Authorization"),
         }
         with STATE.lock:
@@ -204,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
                                 {
                                     "title": f"Result {query}",
                                     "url": f"https://example.com/{query}",
-                                    "published_at": "2025-03-14T09:30:00Z",
+                                    "published_at": " Unknown " if query == "unknown-date" else "2025-03-14T09:30:00Z",
                                     "content": f"Content {query}",
                                 }
                             ],
@@ -289,7 +291,7 @@ def copy_skill(destination):
     (destination / "runtime.conf").write_text("Runtime: Sentinel\nCommand: sentinel\n", encoding="utf-8")
 
 
-def build_release_zip(destination, version, corrupt=False):
+def build_release_zip(destination, version, corrupt=False, extra_entries=None, symlink_entries=None):
     """Build a GitHub-shaped release archive whose SHA256SUMS matches its scripts."""
     prefix = f"anysearch-skill-{version}"
     current_version = EXPECTED_CLIENT_HEADER.split("/", 1)[1]
@@ -315,16 +317,24 @@ def build_release_zip(destination, version, corrupt=False):
 
     entries[f"{prefix}/SHA256SUMS.txt"] = ("\n".join(sums) + "\n").encode("utf-8")
     entries[f"{prefix}/.env"] = b"ANYSEARCH_API_KEY=from_release\n"
+    entries[f"{prefix}/install.sh"] = b"#!/bin/sh\nexit 1\n"
+    if extra_entries:
+        entries.update(extra_entries)
 
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(entries):
             archive.writestr(name, entries[name])
+        for name, target in (symlink_entries or {}).items():
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, target)
 
 
 def test_update(name, base_url, work_root):
     """Exercise update --check and update against a synthetic release."""
     base_version = EXPECTED_CLIENT_HEADER.split("/", 1)[1]
-    skill_dir = work_root / name
+    skill_dir = work_root / f"{name}-update" / "secretalice" / ".claude" / "skills" / "anysearch"
     copy_skill(skill_dir)
 
     release_zip = work_root / f"{name}-release.zip"
@@ -336,6 +346,7 @@ def test_update(name, base_url, work_root):
         "min_supported": "8.0.0",
         "release_url": "https://example.com/releases/9.9.9",
     }
+    STATE.reset()
     env = {
         "ANYSEARCH_SKILL_RELEASE_URL": f"{base_url}/update/manifest.json",
         "ANYSEARCH_SKILL_UPDATE_INSECURE": "1",
@@ -384,6 +395,11 @@ def test_update(name, base_url, work_root):
         f"{name}: CLI scripts were not replaced",
         result,
     )
+    require(
+        not (skill_dir / "install.sh").exists(),
+        f"{name}: an unexpected release file was installed",
+        result,
+    )
 
     result = run(update_command, ["update", "--check", "--json"], base_url, env, skill_dir)
     require(result.returncode == 0, f"{name}: update --check should exit 0 when current", result)
@@ -402,7 +418,7 @@ def test_update(name, base_url, work_root):
     )
 
     # A release whose SHA256SUMS does not match must never be installed.
-    corrupt_dir = work_root / f"{name}-corrupt"
+    corrupt_dir = work_root / f"{name}-corrupt" / ".claude" / "skills" / "anysearch"
     copy_skill(corrupt_dir)
     corrupt_zip = work_root / f"{name}-corrupt.zip"
     build_release_zip(corrupt_zip, FAKE_RELEASE_VERSION, corrupt=True)
@@ -426,6 +442,239 @@ def test_update(name, base_url, work_root):
     payload = json.loads(result.stdout.strip())
     require(payload.get("ok") is False, f"{name}: corrupt release did not return ok=false", result)
 
+    update_requests = [r for r in STATE.requests if r["path"].startswith("/update/")]
+    require(len(update_requests) >= 4, f"{name}: expected update requests to be recorded")
+    require(
+        all(r["agent"] is None for r in update_requests),
+        f"{name}: update requests leaked X-Anysearch-Agent headers: {update_requests}",
+    )
+    require(
+        "secretalice" not in json.dumps(update_requests),
+        f"{name}: update requests leaked local path username: {update_requests}",
+    )
+    require(
+        all("host=" not in (r["user_agent"] or "") and "claude" not in (r["user_agent"] or "") for r in update_requests),
+        f"{name}: update requests leaked agent in User-Agent: {update_requests}",
+    )
+
+
+def test_update_rejects_unsafe(name, base_url, work_root):
+    """Traversal and symlink entries must be rejected before install."""
+    for kind in ("traversal", "symlink"):
+        skill_dir = work_root / f"{name}-unsafe-{kind}"
+        copy_skill(skill_dir)
+        release_zip = work_root / f"{name}-unsafe-{kind}.zip"
+        if kind == "traversal":
+            build_release_zip(release_zip, FAKE_RELEASE_VERSION, extra_entries={"../evil.txt": b"escaped"})
+        else:
+            build_release_zip(
+                release_zip,
+                FAKE_RELEASE_VERSION,
+                symlink_entries={f"anysearch-skill-{FAKE_RELEASE_VERSION}/scripts/link": "../../evil"},
+            )
+        STATE.reset()
+        STATE.release_zip = release_zip.read_bytes()
+        STATE.release_manifest = {
+            "version": FAKE_RELEASE_VERSION,
+            "archive_url": f"{base_url}/update/release.zip",
+            "min_supported": "8.0.0",
+            "release_url": "https://example.com/releases/9.9.9",
+        }
+        env = {
+            "ANYSEARCH_SKILL_RELEASE_URL": f"{base_url}/update/manifest.json",
+            "ANYSEARCH_SKILL_UPDATE_INSECURE": "1",
+        }
+        command = runtimes(name, skill_dir / "scripts")[name]
+        result = run(command, ["update", "--json"], base_url, env, skill_dir)
+        require(result.returncode != 0, f"{name}: {kind} archive was accepted", result)
+        require(
+            not (skill_dir / "scripts" / "link").exists(),
+            f"{name}: symlink entry was installed",
+            result,
+        )
+
+
+def test_publish_retry():
+    """publish_cdn retry must fail when verify() returns False."""
+    import publish_cdn
+
+    original_sleep = publish_cdn.time.sleep
+    publish_cdn.time.sleep = lambda _seconds: None
+    try:
+        try:
+            publish_cdn.retry("verify-check", lambda: None, lambda: False, attempts=1)
+        except SystemExit as error:
+            require(error.code == 1, "publish retry returned the wrong exit code")
+        else:
+            raise AssertionError("publish retry accepted a failed verification")
+    finally:
+        publish_cdn.time.sleep = original_sleep
+
+
+def create_dir_link(link_path, target_path):
+    """Create a directory symlink, falling back to a Windows junction when unprivileged."""
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(str(target_path), str(link_path), target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link_path), str(target_path)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+
+def remove_dir_link(link_path):
+    """Remove a directory symlink or Windows junction without deleting its target."""
+    if os.name == "nt":
+        if link_path.exists() or link_path.is_symlink():
+            subprocess.run(["cmd", "/c", "rmdir", str(link_path)], check=False, capture_output=True)
+    elif link_path.is_symlink():
+        link_path.unlink()
+
+
+def _ua_regex(runtime_name):
+    version = re.escape(EXPECTED_CLIENT_HEADER.split("/", 1)[1])
+    runtime_patterns = {
+        "python": rf"python/{sys.version_info.major}\.{sys.version_info.minor}",
+        "node": r"node/\d+",
+        "powershell": r"pwsh/\d+\.\d+",
+        "bash": r"bash/\d+\.\d+",
+    }
+    runtime_re = runtime_patterns[runtime_name]
+    return re.compile(rf"^anysearch-skill/{version} \({runtime_re}; (linux|darwin|windows|other); (amd64|arm64|x86|[a-z0-9_]+)\)$")
+
+
+def test_client_metadata_and_ua(name, command, base_url, work_root):
+    # 1. Clean environment: structured User-Agent across all 3 endpoints, no agent header.
+    for cli_args, expected_path in (
+        (["search", "ua-check"], "/v1/search"),
+        (["get_sub_domains", "--domain", "finance"], "/v1/sub-domains"),
+        (["extract", "https://example.com/article"], "/v1/extract"),
+    ):
+        STATE.reset()
+        result = run(command, cli_args, base_url)
+        require(result.returncode == 0, f"{name}: {cli_args[0]} failed in UA check", result)
+        req = STATE.requests[-1]
+        require(req["path"] == expected_path, f"{name}: unexpected path {req['path']}")
+        require(
+            bool(_ua_regex(name).match(req["user_agent"] or "")),
+            f"{name}: unexpected clean User-Agent {req['user_agent']!r}",
+        )
+        require(
+            req["agent"] is None,
+            f"{name}: unexpected agent header in clean env: {req['agent']!r}",
+        )
+
+    # 2. Client agent metadata resolution (including shared /.agents/skills/ returning empty).
+    claude_dir = work_root / f"{name}-paths" / "secretalice" / ".claude" / "skills" / "anysearch"
+    copy_skill(claude_dir)
+    claude_cmd = runtimes(name, claude_dir / "scripts")[name]
+    STATE.reset()
+    result = run(claude_cmd, ["search", "path-claude"], base_url, cwd=claude_dir)
+    require(result.returncode == 0, f"{name}: claude path check failed", result)
+    req = STATE.requests[-1]
+    require(req["agent"] == "claude-code", f"{name}: claude path mismatch: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: claude path UA mismatch: {req['user_agent']!r}")
+    require("secretalice" not in json.dumps(req), f"{name}: leaked local path username: {req}")
+
+    opencode_dir = work_root / f"{name}-paths" / "secretalice" / ".config" / "opencode" / "skills" / "anysearch"
+    copy_skill(opencode_dir)
+    opencode_cmd = runtimes(name, opencode_dir / "scripts")[name]
+    STATE.reset()
+    result = run(opencode_cmd, ["search", "path-opencode"], base_url, cwd=opencode_dir)
+    require(result.returncode == 0, f"{name}: opencode path check failed", result)
+    req = STATE.requests[-1]
+    require(req["agent"] == "opencode", f"{name}: opencode path mismatch: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: opencode path UA mismatch: {req['user_agent']!r}")
+    require("secretalice" not in json.dumps(req), f"{name}: leaked local path username: {req}")
+
+    # Shared /.agents/skills/ omits agent header.
+    agents_dir = work_root / f"{name}-paths" / "secretalice" / ".agents" / "skills" / "anysearch"
+    copy_skill(agents_dir)
+    agents_cmd = runtimes(name, agents_dir / "scripts")[name]
+    STATE.reset()
+    result = run(agents_cmd, ["search", "agents-clean"], base_url, cwd=agents_dir)
+    require(result.returncode == 0, f"{name}: .agents/skills check failed", result)
+    req = STATE.requests[-1]
+    require(req["agent"] is None, f"{name}: .agents/skills should omit agent: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: .agents/skills UA mismatch: {req['user_agent']!r}")
+
+    # Plain non-dot user/repo directories above skills/ must omit agent header and never leak names.
+    plain_dir = work_root / f"{name}-paths" / "secretalice" / "my-private-repo" / "skills" / "anysearch"
+    copy_skill(plain_dir)
+    plain_cmd = runtimes(name, plain_dir / "scripts")[name]
+    STATE.reset()
+    result = run(plain_cmd, ["search", "path-plain"], base_url, cwd=plain_dir)
+    require(result.returncode == 0, f"{name}: plain repo path check failed", result)
+    req = STATE.requests[-1]
+    require(req["agent"] is None, f"{name}: plain repo path should omit agent: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: plain repo path UA mismatch: {req['user_agent']!r}")
+    dumped = json.dumps(req)
+    require("secretalice" not in dumped and "my-private-repo" not in dumped, f"{name}: leaked plain path segments: {req}")
+
+    # Unknown hidden dot-directories must omit agent header and never leak names.
+    unknown_dot_dir = work_root / f"{name}-paths" / "secretalice" / ".acme-internal" / "skills" / "anysearch"
+    copy_skill(unknown_dot_dir)
+    unknown_dot_cmd = runtimes(name, unknown_dot_dir / "scripts")[name]
+    STATE.reset()
+    result = run(unknown_dot_cmd, ["search", "path-unknown-dot"], base_url, cwd=unknown_dot_dir)
+    require(result.returncode == 0, f"{name}: unknown dot-dir path check failed", result)
+    req = STATE.requests[-1]
+    require(req["agent"] is None, f"{name}: unknown dot-dir path should omit agent: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: unknown dot-dir UA mismatch: {req['user_agent']!r}")
+    dumped = json.dumps(req)
+    require("secretalice" not in dumped and "acme-internal" not in dumped, f"{name}: leaked unknown dot-dir segments: {req}")
+
+    # Nested path precedence: innermost agent segment wins over outer workspace path.
+    nested_dir = work_root / f"{name}-paths" / "secretalice" / ".openclaw" / "workspace" / "proj" / ".windsurf" / "skills" / "anysearch"
+    copy_skill(nested_dir)
+    nested_cmd = runtimes(name, nested_dir / "scripts")[name]
+    STATE.reset()
+    result = run(nested_cmd, ["search", "path-nested"], base_url, cwd=nested_dir)
+    require(result.returncode == 0, f"{name}: nested path check failed", result)
+    req = STATE.requests[-1]
+    require(req["agent"] == "windsurf", f"{name}: nested path mismatch: {req}")
+    require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: nested path UA mismatch: {req['user_agent']!r}")
+    require("secretalice" not in json.dumps(req), f"{name}: leaked local path username in nested test: {req}")
+
+    # Multi-segment whitelist rules and explicit slug mappings.
+    for rel_parts, expected_slug in (
+        ((".gemini", "skills", "anysearch"), "gemini-cli"),
+        ((".gemini", "config", "skills", "anysearch"), "antigravity"),
+        ((".gemini", "antigravity", "skills", "anysearch"), "antigravity"),
+        ((".gemini", "antigravity", "builtin", "skills", "anysearch"), "antigravity"),
+        ((".codeium", "windsurf", "skills", "anysearch"), "windsurf"),
+        ((".roo", "skills", "anysearch"), "roo-code"),
+    ):
+        target_dir = work_root / f"{name}-paths" / "secretalice" / Path(*rel_parts)
+        copy_skill(target_dir)
+        target_cmd = runtimes(name, target_dir / "scripts")[name]
+        STATE.reset()
+        result = run(target_cmd, ["search", f"path-{expected_slug}"], base_url, cwd=target_dir)
+        require(result.returncode == 0, f"{name}: {'/'.join(rel_parts)} path check failed", result)
+        req = STATE.requests[-1]
+        require(req["agent"] == expected_slug, f"{name}: {'/'.join(rel_parts)} path mismatch: {req}")
+        require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: {'/'.join(rel_parts)} path UA mismatch: {req['user_agent']!r}")
+
+    # Symlink / Windows junction layout (npx skills add): .claude/skills/anysearch-linked -> .agents/skills/anysearch.
+    link_dir = work_root / f"{name}-paths" / "secretalice" / ".claude" / "skills" / "anysearch-linked"
+    create_dir_link(link_dir, agents_dir)
+    try:
+        link_cmd = runtimes(name, link_dir / "scripts")[name]
+        STATE.reset()
+        result = run(link_cmd, ["search", "path-symlink"], base_url, cwd=agents_dir)
+        require(result.returncode == 0, f"{name}: symlink path check failed", result)
+        req = STATE.requests[-1]
+        require(req["agent"] == "claude-code", f"{name}: symlink path mismatch: {req}")
+        require(bool(_ua_regex(name).match(req["user_agent"] or "")), f"{name}: symlink path UA mismatch: {req['user_agent']!r}")
+        require("secretalice" not in json.dumps(req), f"{name}: leaked local path username in symlink test: {req}")
+    finally:
+        remove_dir_link(link_dir)
+
 
 def test_runtime(name, command, base_url):
     STATE.reset()
@@ -446,6 +695,11 @@ def test_runtime(name, command, base_url):
     require(request["body"].get("max_results") == 10, f"{name}: REST max_results was not clamped to 10")
     require(not ({"domain", "sub_domain", "sub_domain_params"} & request["body"].keys()), f"{name}: legacy fields leaked to REST")
     require(request["client"] == EXPECTED_CLIENT_HEADER, f"{name}: client header does not match SKILL.md")
+
+    STATE.reset()
+    result = run(command, ["search", "unknown-date"], base_url)
+    require(result.returncode == 0 and "Result unknown-date" in result.stdout, f"{name}: unknown-date search failed", result)
+    require("**Published**" not in result.stdout, f"{name}: unknown published_at was rendered", result)
 
     # The documented --api_key placement is after the subcommand.
     STATE.reset()
@@ -522,6 +776,20 @@ def test_runtime(name, command, base_url):
             result,
         )
 
+        # Missing curl startup check (POSIX; Git for Windows injects /mingw64/bin/curl into PATH).
+        jq_path = shutil.which("jq")
+        curl_path = shutil.which("curl")
+        dirname_path = shutil.which("dirname")
+        if os.name != "nt" and jq_path and dirname_path:
+            jq_dir = str(Path(jq_path).resolve().parent)
+            dirname_dir = str(Path(dirname_path).resolve().parent)
+            curl_dir = str(Path(curl_path).resolve().parent) if curl_path else ""
+            if curl_dir not in (jq_dir, dirname_dir):
+                path_entries = [jq_dir] if jq_dir == dirname_dir else [jq_dir, dirname_dir]
+                result = run(command, ["doc"], base_url, extra_env={"PATH": os.pathsep.join(path_entries)})
+                require(result.returncode != 0, "bash: missing curl exited zero", result)
+                require("curl is required" in result.stderr, "bash: missing curl error message missing", result)
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -532,6 +800,11 @@ def main():
         print("PASS manifest-default")
     except Exception as error:
         raise SystemExit(f"FAIL manifest-default: {error}")
+    try:
+        test_publish_retry()
+        print("PASS publish-retry")
+    except Exception as error:
+        raise SystemExit(f"FAIL publish-retry: {error}")
     selected = runtimes(args.runtime)
     if not selected:
         raise SystemExit("No requested runtime is available")
@@ -545,7 +818,9 @@ def main():
         for name, command in selected.items():
             try:
                 test_runtime(name, command, base_url)
+                test_client_metadata_and_ua(name, command, base_url, work_root)
                 test_update(name, base_url, work_root)
+                test_update_rejects_unsafe(name, base_url, work_root)
                 print(f"PASS {name}")
             except Exception as error:
                 failures.append((name, error))

@@ -58,7 +58,14 @@ function New-ApiHttpClient {
     $handler.AllowAutoRedirect = $false
     $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(30)
+    $meta = Get-ClientMetadata
+    $agentSlug = $meta[0]
+    $ua = $meta[1]
+    [void]$client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $ua)
     $client.DefaultRequestHeaders.Add("X-Anysearch-Client", $CLIENT_HEADER)
+    if ($agentSlug) {
+        $client.DefaultRequestHeaders.Add("X-Anysearch-Agent", $agentSlug)
+    }
     if ($ApiKey) { $client.DefaultRequestHeaders.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $ApiKey) }
     return $client
 }
@@ -154,7 +161,8 @@ function Format-SearchResponse {
         $title = if ($item["title"]) { $item["title"] } else { "(Untitled)" }
         $lines.Add("### $($i + 1). $title")
         if ($item["url"]) { $lines.Add("- **URL**: $($item['url'])") }
-        if ($item["published_at"]) { $lines.Add("- **Published**: $($item['published_at'])") }
+        $publishedAt = $item["published_at"]
+        if ($publishedAt -and ([string]$publishedAt).Trim().ToLowerInvariant() -ne "unknown") { $lines.Add("- **Published**: $publishedAt") }
         $description = if ($item["content"]) { $item["content"] } else { $item["snippet"] }
         if ($description) { $lines.Add("- $description") }
         $lines.Add("")
@@ -581,6 +589,140 @@ function Invoke-BatchSearch {
     Write-Output ($output -join "`n")
 }
 
+$SKILL_DIR = Split-Path -Parent $SCRIPT_DIR
+
+function Resolve-AgentFromPath {
+    param([string]$PathValue)
+    if (-not $PathValue) { return "" }
+    $normalized = $PathValue.Replace('\', '/').ToLowerInvariant().TrimEnd('/') + "/"
+    $rules = @{
+        "/.claude/" = "claude-code"; "/.config/opencode/" = "opencode"
+        "/.gemini/antigravity/" = "antigravity"; "/.gemini/config/" = "antigravity"
+        "/.gemini/" = "gemini-cli"; "/.codeium/windsurf/" = "windsurf"; "/.roo/" = "roo-code"
+    }
+    foreach ($slug in @(
+        "opencode", "cursor", "codex", "antigravity", "vscode", "copilot", "cline",
+        "openclaw", "hermes", "omp", "windsurf", "workbuddy", "zed", "trae", "kiro", "dsh"
+    )) { $rules["/.$slug/"] = $slug }
+    $bestEnd = -1
+    $bestLen = -1
+    $bestSlug = ""
+    foreach ($entry in $rules.GetEnumerator()) {
+        $marker = [string]$entry.Key
+        $pos = $normalized.LastIndexOf($marker, [System.StringComparison]::Ordinal)
+        if ($pos -ge 0) {
+            $endPos = $pos + $marker.Length
+            if ($endPos -gt $bestEnd -or ($endPos -eq $bestEnd -and $marker.Length -gt $bestLen)) {
+                $bestEnd = $endPos
+                $bestLen = $marker.Length
+                $bestSlug = [string]$entry.Value
+            }
+        }
+    }
+    return $bestSlug
+}
+
+function Get-SkillAgent {
+    $candidates = @($SKILL_DIR)
+    try {
+        $resolved = (Resolve-Path -LiteralPath $SKILL_DIR -ErrorAction Stop).Path
+        if ($resolved -and -not ($candidates -contains $resolved)) {
+            $candidates += $resolved
+        }
+    } catch {
+        # Ignore Resolve-Path errors and keep the logical script path.
+    }
+    try {
+        $item = Get-Item -LiteralPath $SKILL_DIR -Force -ErrorAction Stop
+        if ($null -ne $item.Target) {
+            foreach ($target in @($item.Target)) {
+                if (-not $target) { continue }
+                $resolvedTarget = if ([System.IO.Path]::IsPathRooted($target)) {
+                    $target
+                } else {
+                    [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $SKILL_DIR) $target))
+                }
+                if ($resolvedTarget -and -not ($candidates -contains $resolvedTarget)) {
+                    $candidates += $resolvedTarget
+                }
+            }
+        }
+    } catch {
+        # Ignore link-target inspection errors and keep existing candidates.
+    }
+
+    foreach ($candidate in $candidates) {
+        $slug = Resolve-AgentFromPath $candidate
+        if ($slug) { return $slug }
+    }
+    return ""
+}
+
+function Get-NormalizedOsArch {
+    $osName = "other"
+    if ($PSVersionTable.PSVersion.Major -lt 6) {
+        $osName = "windows"
+    } elseif ((Test-Path "variable:IsWindows") -and $IsWindows) {
+        $osName = "windows"
+    } elseif ((Test-Path "variable:IsMacOS") -and $IsMacOS) {
+        $osName = "darwin"
+    } elseif ((Test-Path "variable:IsLinux") -and $IsLinux) {
+        $osName = "linux"
+    }
+
+    $rawArch = ""
+    $rtInfo = "System.Runtime.InteropServices.RuntimeInformation" -as [type]
+    if ($null -ne $rtInfo) {
+        try {
+            $rawArch = $rtInfo::OSArchitecture.ToString().ToLowerInvariant()
+        } catch {
+            $rawArch = ""
+        }
+    }
+    if (-not $rawArch) {
+        $procArch = [Environment]::GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")
+        if (-not $procArch) { $procArch = [Environment]::GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") }
+        if ($procArch) { $rawArch = $procArch.Trim().ToLowerInvariant() }
+    }
+
+    $arch = "unknown"
+    switch ($rawArch) {
+        "x64"     { $arch = "amd64" }
+        "amd64"   { $arch = "amd64" }
+        "x86_64"  { $arch = "amd64" }
+        "arm64"   { $arch = "arm64" }
+        "aarch64" { $arch = "arm64" }
+        "x86"     { $arch = "x86" }
+        "i386"    { $arch = "x86" }
+        "i686"    { $arch = "x86" }
+        ""        { $arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "x86" } }
+        default   { $arch = $rawArch }
+    }
+    return @($osName, $arch)
+}
+
+function Get-StructuredUserAgent {
+    $version = $CLIENT_HEADER.Split("/")[1]
+    $runtime = "pwsh/$($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor)"
+    $pair = Get-NormalizedOsArch
+    $osName = $pair[0]
+    $arch = $pair[1]
+    return "anysearch-skill/$version ($runtime; $osName; $arch)"
+}
+
+$script:ClientMetadataInitialized = $false
+$script:CachedAgentSlug = ""
+$script:CachedUserAgent = ""
+
+function Get-ClientMetadata {
+    if (-not $script:ClientMetadataInitialized) {
+        $script:CachedAgentSlug = Get-SkillAgent
+        $script:CachedUserAgent = Get-StructuredUserAgent
+        $script:ClientMetadataInitialized = $true
+    }
+    return @($script:CachedAgentSlug, $script:CachedUserAgent)
+}
+
 # --- Self-update ---------------------------------------------------------
 # Contract shared by all four CLIs (see docs/self-update.md):
 #   update --check          read-only; exit 5 when a newer release exists
@@ -589,11 +731,24 @@ function Invoke-BatchSearch {
 #   update --force          reinstall even when already current
 # Local state that must survive an update: .env, runtime.conf.
 
-$SKILL_DIR = Split-Path -Parent $SCRIPT_DIR
 $UPDATE_DEFAULT_REPO = "anysearch-ai/anysearch-skill"
 $UPDATE_BACKUP_DIR = ".update-backup"
 $UPDATE_PROTECTED_FILES = @(".env", "runtime.conf")
 $UPDATE_PROTECTED_DIRS = @(".git", ".update-backup", "__pycache__", ".idea")
+$UPDATE_ALLOWED_FILES = @(
+    "SKILL.md",
+    "SHA256SUMS.txt",
+    "requirements.txt",
+    ".env.example",
+    "LICENSE",
+    "NOTICE",
+    "scripts/anysearch_cli.py",
+    "scripts/anysearch_cli.js",
+    "scripts/anysearch_cli.ps1",
+    "scripts/anysearch_cli.sh",
+    "scripts/shared/constants.json",
+    "scripts/shared/doc_spec.md"
+)
 $UPDATE_EXIT_AVAILABLE = 5
 
 function Get-SkillVersion {
@@ -833,6 +988,7 @@ function Get-ReleaseFiles {
         $top = ($relative -split '/', 2)[0]
         if ($UPDATE_PROTECTED_FILES -contains $relative) { continue }
         if ($UPDATE_PROTECTED_DIRS -contains $top) { continue }
+        if (-not ($UPDATE_ALLOWED_FILES -contains $relative)) { continue }
         $files.Add($relative)
     }
     return @($files | Sort-Object)
@@ -857,6 +1013,25 @@ function Copy-ItemWithRetry {
             if ($attempt -eq $Attempts) { throw }
             Start-Sleep -Milliseconds (200 * $attempt)
         }
+    }
+}
+
+function Test-ReleaseArchiveSafety {
+    param([string]$Archive)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            if ($name.StartsWith('/') -or $name -match '^[A-Za-z]:' -or (($name -split '/') -contains '..') -or $name.Contains([char]0)) {
+                throw "Unsafe path in release archive: $($entry.FullName)"
+            }
+            $mode = ($entry.ExternalAttributes -shr 16) -band 0xF000
+            if ($mode -eq 0xA000) { throw "Release archive contains a symlink: $($entry.FullName)" }
+        }
+    } finally {
+        $zip.Dispose()
     }
 }
 
@@ -992,6 +1167,7 @@ function Invoke-SkillUpdate {
     try {
         $archive = Join-Path $workdir "release.zip"
         Save-ReleaseArchive -Release $release -Destination $archive
+        Test-ReleaseArchiveSafety $archive
         $extracted = Join-Path $workdir "release"
         New-Item -ItemType Directory -Force -Path $extracted | Out-Null
         Expand-Archive -LiteralPath $archive -DestinationPath $extracted -Force

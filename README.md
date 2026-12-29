@@ -113,14 +113,14 @@ unzip anysearch-skill.zip
 
 ## API Key Configuration
 
-An API key is **optional but strongly recommended**. Without a key, you can still use all search/extraction features via anonymous access, just with **lower rate limits and quota**.
+An API key is **optional but strongly recommended**. Without a key, you can still use all search and extraction features via anonymous access, just with **lower rate limits and quota**. Sign up for an API key to use the account plans below:
 
-| Dimension              | Anonymous (Free)      | API key (Pro)                          | API key (Enterprise)                   |
-| ---------------------- | --------------------- | -------------------------------------- | -------------------------------------- |
-| Available capabilities | All search/extraction | All search/extraction                  | All search/extraction                  |
-| Rate limit             | Up to 10 QPS          | Up to 20 QPS                           | Enterprise-grade rate limit            |
-| Quota                  | 1,000 calls per day   | Credits never expire and stack         | Custom API call quota                  |
-| Invalid/expired key    | —                     | Returns 401/403, no anonymous fallback | Returns 401/403, no anonymous fallback |
+| Dimension              | Free                                   | Pro                                    | Enterprise                             |
+| ---------------------- | -------------------------------------- | -------------------------------------- | -------------------------------------- |
+| Available capabilities | All search/extraction                  | All search/extraction                  | All search/extraction                  |
+| Rate limit             | Up to 10 QPS                           | Up to 20 QPS                           | Enterprise-grade rate limit            |
+| Quota                  | 1,000 calls per day                    | Credits never expire and stack         | Custom API call quota                  |
+| Invalid/expired key    | Returns 401/403, no anonymous fallback | Returns 401/403, no anonymous fallback | Returns 401/403, no anonymous fallback |
 
 ### Get an API Key
 
@@ -1246,13 +1246,17 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 ├── requirements-release.txt     # CDN publishing dependency (boto3)
 ├── docs/
 │   ├── self-update.md           # Self-update contract for the four CLIs
-│   └── use-cases/               # Six task case pages
+│   └── use-cases/               # Nine task case pages + evidence
+│       ├── agent-github-implementation.md
+│       ├── api-sdk-lookup.md
 │       ├── coding-research.md
 │       ├── vertical-search.md
 │       ├── parallel-research.md
 │       ├── source-backed-report.md
 │       ├── chinese-english-search.md
-│       └── company-research.md
+│       ├── company-research.md
+│       ├── locate-repo-config.md
+│       └── evidence/            # Evidence excerpts (k03/k04/k05/k06)
 ├── examples/                    # Sanitized request/response samples
 │   ├── README.md
 │   ├── search.md
@@ -1291,4 +1295,4 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 | ------------------------------------------------------------------- | -------------------------------------------- |
 | [anysearch-skill](https://github.com/anysearch-ai/anysearch-skill)  | This repo: agent skill and cross-platform CLI |
 | [anysearch-mcp-server](https://github.com/anysearch-ai/anysearch-mcp-server) | Hosted MCP service and tool contract     |
-| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh)     | Development and ops tooling                  |
+| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh)     | DeepSeek Harness web search and fetch plugin |

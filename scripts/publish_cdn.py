@@ -64,7 +64,8 @@ def retry(label, action, verify, attempts=3):
     for attempt in range(1, attempts + 1):
         try:
             action()
-            verify()
+            if not verify():
+                raise RuntimeError(f"verification failed for {label}")
             print(f"OK {label}")
             return
         except Exception as error:  # provider errors are reported and retried
