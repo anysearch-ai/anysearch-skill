@@ -55,7 +55,7 @@ _load_env()
 
 
 # BEGIN GENERATED:CONSTANTS
-CLIENT_HEADER = "skill/4.0.0"
+CLIENT_HEADER = "skill/4.0.1"
 API_BASE_URL = os.environ.get("ANYSEARCH_API_BASE_URL", "https://api.anysearch.com").rstrip("/")
 SKILL_MANIFEST_URL = "https://cdn.anysearch.com/anysearch-skill/latest.json"
 AVAILABLE_DOMAINS = [

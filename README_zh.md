@@ -47,12 +47,12 @@ Skill 本身不单独提供服务端 SLA、角色权限或审计承诺；相关�
 
 ```bash
 # 1. 从官方下载固定版本并解压
-curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
-# GitHub 镜像：https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
+# GitHub 镜像：https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.1.zip
 unzip anysearch-skill.zip
 
 # 2. 放入智能体 skill 目录（以 OpenCode 为例）
-mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
+mv anysearch-skill-4.0.1 ~/.opencode/skills/anysearch
 
 # 3. 本地自检（任选一个可用运行时）
 python3 <skill_dir>/scripts/anysearch_cli.py doc
@@ -78,22 +78,22 @@ python3 <skill_dir>/scripts/anysearch_cli.py search "hello world" --max_results 
 ```bash
 # 本文推荐锁定版本，从官方下载。最新版本号见：
 # https://cdn.anysearch.com/anysearch-skill/latest.json
-curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
 # GitHub 镜像：
-# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
-# 或使用：wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.1.zip
+# 或使用：wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
 # 官方文档使用不锁版本的最新包：.../archive/refs/heads/main.zip（实际解压目录为 anysearch-skill-main）
 
-# 解压 —— 会生成一个名为 anysearch-skill-<ref> 的目录，例如 anysearch-skill-4.0.0
+# 解压 —— 会生成一个名为 anysearch-skill-<ref> 的目录，例如 anysearch-skill-4.0.1
 unzip anysearch-skill.zip
 
 # 将其移动到智能体的 skill 目录，并重命名为 "anysearch"。
 # 请根据你下载的 ref 调整源目录名。
-# Claude Code:     mv anysearch-skill-4.0.0 ~/.claude/skills/anysearch
-# OpenCode:        mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
-# Cursor/Windsurf: mv anysearch-skill-4.0.0 <project>/.skills/anysearch
-# 通用:            mv anysearch-skill-4.0.0 <your_agent_skill_dir>/anysearch
-# 共享智能体:      mv anysearch-skill-4.0.0 ~/.agents/skills/anysearch
+# Claude Code:     mv anysearch-skill-4.0.1 ~/.claude/skills/anysearch
+# OpenCode:        mv anysearch-skill-4.0.1 ~/.opencode/skills/anysearch
+# Cursor/Windsurf: mv anysearch-skill-4.0.1 <project>/.skills/anysearch
+# 通用:            mv anysearch-skill-4.0.1 <your_agent_skill_dir>/anysearch
+# 共享智能体:      mv anysearch-skill-4.0.1 ~/.agents/skills/anysearch
 # OpenClaw:        openclaw skills install anysearch   # 目录为 ~/.openclaw/skills/anysearch
 ```
 

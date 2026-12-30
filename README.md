@@ -47,12 +47,12 @@ Below is the shortest path validated on a pinned version. Detailed manual steps,
 
 ```bash
 # 1. Download and unzip a pinned version from the official source
-curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
-# GitHub mirror: https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
+# GitHub mirror: https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.1.zip
 unzip anysearch-skill.zip
 
 # 2. Place it in the agent skill directory (OpenCode shown here)
-mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
+mv anysearch-skill-4.0.1 ~/.opencode/skills/anysearch
 
 # 3. Local self-test (use whichever runtime is available)
 python3 <skill_dir>/scripts/anysearch_cli.py doc
@@ -77,25 +77,25 @@ Or download and install manually (Linux/macOS/Git Bash):
 
 ```bash
 # This README recommends a pinned version from the official source.
-# Replace 4.0.0 with the latest release shown at:
+# Replace 4.0.1 with the latest release shown at:
 # https://cdn.anysearch.com/anysearch-skill/latest.json
-curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
 # GitHub mirror:
-# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
-# or: wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.1.zip
+# or: wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
 # The official doc uses an unpinned latest package: .../archive/refs/heads/main.zip
 # (it unpacks to anysearch-skill-main)
 
-# Unzip — creates a directory named anysearch-skill-<ref>, e.g. anysearch-skill-4.0.0
+# Unzip — creates a directory named anysearch-skill-<ref>, e.g. anysearch-skill-4.0.1
 unzip anysearch-skill.zip
 
 # Move it to your agent's skill directory, renaming it to "anysearch".
 # Adjust the source directory name to match the ref you downloaded.
-# Claude Code:     mv anysearch-skill-4.0.0 ~/.claude/skills/anysearch
-# OpenCode:        mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
-# Cursor/Windsurf: mv anysearch-skill-4.0.0 <project>/.skills/anysearch
-# Generic:         mv anysearch-skill-4.0.0 <your_agent_skill_dir>/anysearch
-# Shared agents:   mv anysearch-skill-4.0.0 ~/.agents/skills/anysearch
+# Claude Code:     mv anysearch-skill-4.0.1 ~/.claude/skills/anysearch
+# OpenCode:        mv anysearch-skill-4.0.1 ~/.opencode/skills/anysearch
+# Cursor/Windsurf: mv anysearch-skill-4.0.1 <project>/.skills/anysearch
+# Generic:         mv anysearch-skill-4.0.1 <your_agent_skill_dir>/anysearch
+# Shared agents:   mv anysearch-skill-4.0.1 ~/.agents/skills/anysearch
 # OpenClaw:        openclaw skills install anysearch   # directory is ~/.openclaw/skills/anysearch
 ```
 

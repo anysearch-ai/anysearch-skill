@@ -39,7 +39,7 @@ function Load-Env {
 Load-Env
 
 # BEGIN GENERATED:CONSTANTS
-$CLIENT_HEADER = "skill/4.0.0"
+$CLIENT_HEADER = "skill/4.0.1"
 $API_BASE_URL = if ($env:ANYSEARCH_API_BASE_URL) { $env:ANYSEARCH_API_BASE_URL.TrimEnd("/") } else { "https://api.anysearch.com" }
 $SKILL_MANIFEST_URL = "https://cdn.anysearch.com/anysearch-skill/latest.json"
 $AVAILABLE_DOMAINS = @(

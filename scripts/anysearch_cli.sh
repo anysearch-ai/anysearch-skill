@@ -132,7 +132,7 @@ _parse_sub_domain_params() {
 }
 
 # BEGIN GENERATED:CONSTANTS
-CLIENT_HEADER="skill/4.0.0"
+CLIENT_HEADER="skill/4.0.1"
 API_BASE_URL="${ANYSEARCH_API_BASE_URL:-https://api.anysearch.com}"
 API_BASE_URL="${API_BASE_URL%/}"
 SKILL_MANIFEST_URL="https://cdn.anysearch.com/anysearch-skill/latest.json"

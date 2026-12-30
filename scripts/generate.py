@@ -38,10 +38,10 @@ README_VERSION_PATTERNS = (
     (r"(anysearch-skill-)" + SEMVER, r"\g<1>{version}"),
     # `vX.Y.Z` (backticked hand-off mentions, e.g. "replace `v3.1.1`")
     (r"(`v)" + SEMVER + r"(`)", r"\g<1>{version}\g<2>"),
-    # "Replace vX.Y.Z with the latest tag" (English README)
-    (r"((?:R|r)eplace v)" + SEMVER, r"\g<1>{version}"),
-    # "请将 vX.Y.Z 替换为最新 tag" (Chinese README)
-    (r"((?:请将|将) v)" + SEMVER, r"\g<1>{version}"),
+    # "Replace [v]X.Y.Z with the latest tag/release" (English README)
+    (r"((?:R|r)eplace v?)" + SEMVER, r"\g<1>{version}"),
+    # "请将 [v]X.Y.Z 替换为最新 tag" (Chinese README)
+    (r"((?:请将|将) v?)" + SEMVER, r"\g<1>{version}"),
 )
 
 # --- Marker format per language ---

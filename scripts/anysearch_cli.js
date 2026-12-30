@@ -12,7 +12,7 @@ const { execFileSync } = require("child_process");
 process.stdout.setDefaultEncoding && process.stdout.setDefaultEncoding("utf-8");
 
 // BEGIN GENERATED:CONSTANTS
-const CLIENT_HEADER = "skill/4.0.0";
+const CLIENT_HEADER = "skill/4.0.1";
 const API_BASE_URL = (process.env.ANYSEARCH_API_BASE_URL || "https://api.anysearch.com").replace(/\/$/, "");
 const SKILL_MANIFEST_URL = "https://cdn.anysearch.com/anysearch-skill/latest.json";
 const AVAILABLE_DOMAINS = [
