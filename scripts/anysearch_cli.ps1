@@ -829,31 +829,50 @@ function Assert-DownloadUrl {
     if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) { throw "Invalid download URL: $Url" }
     if ($uri.Scheme -eq "https") { return }
     $insecure = ($env:ANYSEARCH_SKILL_UPDATE_INSECURE -eq "1")
-    if ($uri.Scheme -eq "http" -and ($insecure -or @("localhost", "127.0.0.1", "::1") -contains $uri.Host)) { return }
+    if ($uri.Scheme -eq "http" -and ($insecure -or @("localhost", "127.0.0.1", "::1", "[::1]") -contains $uri.Host)) { return }
     throw "Refusing non-HTTPS download URL: $Url"
 }
 
 function Invoke-UpdateHttpGet {
     param([string]$Url, [bool]$FollowRedirects = $true, [int]$TimeoutSeconds = 30)
-    Assert-DownloadUrl $Url
     Add-Type -AssemblyName System.Net.Http
     $handler = [System.Net.Http.HttpClientHandler]::new()
-    $handler.AllowAutoRedirect = $FollowRedirects
+    $handler.AllowAutoRedirect = $false
     $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
     $client.DefaultRequestHeaders.Add("User-Agent", "anysearch-skill-updater")
     $client.DefaultRequestHeaders.Add("X-Anysearch-Client", $CLIENT_HEADER)
     $response = $null
+    $currentUrl = $Url
     try {
-        $response = $client.GetAsync($Url).GetAwaiter().GetResult()
-        $status = [int]$response.StatusCode
-        $location = ""
-        if ($null -ne $response.Headers.Location) { $location = $response.Headers.Location.ToString() }
-        $bytes = [byte[]]@()
-        if ($status -ge 200 -and $status -lt 300) {
-            $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        for ($hop = 0; $hop -le 5; $hop++) {
+            Assert-DownloadUrl $currentUrl
+            $response = $client.GetAsync($currentUrl).GetAwaiter().GetResult()
+            $status = [int]$response.StatusCode
+            $location = ""
+            if ($null -ne $response.Headers.Location) { $location = $response.Headers.Location.OriginalString }
+            if (@(301, 302, 303, 307, 308) -contains $status) {
+                if (-not $FollowRedirects) {
+                    return @{ Status = $status; Location = $location; Bytes = [byte[]]@() }
+                }
+                if (-not $location) {
+                    throw "Redirect without Location header from $currentUrl (HTTP $status)"
+                }
+                if ($hop -ge 5) {
+                    throw "Too many redirects while fetching $Url"
+                }
+                $response.Dispose()
+                $response = $null
+                $currentUrl = ([Uri]::new([Uri]$currentUrl, $location)).AbsoluteUri
+                continue
+            }
+            $bytes = [byte[]]@()
+            if ($status -ge 200 -and $status -lt 300) {
+                $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+            }
+            return @{ Status = $status; Location = $location; Bytes = $bytes }
         }
-        return @{ Status = $status; Location = $location; Bytes = $bytes }
+        throw "Too many redirects while fetching $Url"
     } finally {
         if ($null -ne $response) { $response.Dispose() }
         $client.Dispose()
@@ -1016,19 +1035,67 @@ function Copy-ItemWithRetry {
     }
 }
 
-function Test-ReleaseArchiveSafety {
-    param([string]$Archive)
+function Expand-SafeReleaseArchive {
+    param([string]$Archive, [string]$Destination)
+    $magic = New-Object byte[] 4
+    $fs = [System.IO.File]::OpenRead($Archive)
+    try {
+        $read = $fs.Read($magic, 0, 4)
+    } finally {
+        $fs.Dispose()
+    }
+    if ($read -ne 4 -or $magic[0] -ne 0x50 -or $magic[1] -ne 0x4B -or $magic[2] -ne 0x03 -or $magic[3] -ne 0x04) {
+        throw "Release archive is not a valid ZIP"
+    }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::OpenRead($Archive)
     try {
+        if ($zip.Entries.Count -eq 0) {
+            throw "Release archive is empty"
+        }
+        $validated = [System.Collections.Generic.List[hashtable]]::new()
         foreach ($entry in $zip.Entries) {
-            $name = $entry.FullName.Replace('\', '/')
-            if ([string]::IsNullOrWhiteSpace($name)) { continue }
-            if ($name.StartsWith('/') -or $name -match '^[A-Za-z]:' -or (($name -split '/') -contains '..') -or $name.Contains([char]0)) {
-                throw "Unsafe path in release archive: $($entry.FullName)"
+            $rawName = $entry.FullName
+            if ($null -eq $rawName -or $rawName.Contains([char]0)) {
+                throw "Unsafe path in release archive: $rawName"
             }
-            $mode = ($entry.ExternalAttributes -shr 16) -band 0xF000
-            if ($mode -eq 0xA000) { throw "Release archive contains a symlink: $($entry.FullName)" }
+            $name = $rawName.Replace('\', '/')
+            if ([string]::IsNullOrWhiteSpace($name) -or $name.StartsWith('/') -or $name -match '^[A-Za-z]:' -or (($name -split '/') -contains '..')) {
+                throw "Unsafe path in release archive: $rawName"
+            }
+            $mode = ($entry.ExternalAttributes -shr 16) -band 0xFFFF
+            $fileType = $mode -band 0xF000
+            if ($fileType -eq 0xA000) {
+                throw "Release archive contains a symlink: $rawName"
+            }
+            if ($fileType -ne 0 -and $fileType -ne 0x8000 -and $fileType -ne 0x4000) {
+                throw "Release archive contains an unsupported file type: $rawName"
+            }
+            $validated.Add(@{ Entry = $entry; Name = $name; FileType = $fileType })
+        }
+
+        $destRoot = [System.IO.Path]::GetFullPath($Destination).TrimEnd([char[]]@('\', '/'))
+        $destPrefix = $destRoot + [System.IO.Path]::DirectorySeparatorChar
+        $extractedCount = 0
+        foreach ($item in $validated) {
+            $name = $item.Name
+            if ($name.EndsWith('/') -or $item.FileType -eq 0x4000) { continue }
+            $parts = @($name -split '/' | Where-Object { $_ -and $_ -ne '.' })
+            if ($parts.Count -eq 0) {
+                throw "Unsafe path in release archive: $($item.Entry.FullName)"
+            }
+            $relPath = $parts -join [System.IO.Path]::DirectorySeparatorChar
+            $targetPath = [System.IO.Path]::GetFullPath((Join-Path $destRoot $relPath))
+            if (-not $targetPath.StartsWith($destPrefix, [System.StringComparison]::Ordinal)) {
+                throw "Unsafe path in release archive: $($item.Entry.FullName)"
+            }
+            $parentDir = Split-Path -Parent $targetPath
+            New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($item.Entry, $targetPath, $true)
+            $extractedCount++
+        }
+        if ($extractedCount -eq 0) {
+            throw "Release archive contains no files"
         }
     } finally {
         $zip.Dispose()
@@ -1167,10 +1234,9 @@ function Invoke-SkillUpdate {
     try {
         $archive = Join-Path $workdir "release.zip"
         Save-ReleaseArchive -Release $release -Destination $archive
-        Test-ReleaseArchiveSafety $archive
         $extracted = Join-Path $workdir "release"
         New-Item -ItemType Directory -Force -Path $extracted | Out-Null
-        Expand-Archive -LiteralPath $archive -DestinationPath $extracted -Force
+        Expand-SafeReleaseArchive -Archive $archive -Destination $extracted
         $root = Find-ReleaseRoot $extracted
         $packaged = ConvertTo-SkillVersion (Get-SkillVersion (Join-Path $root "SKILL.md"))
         if ($packaged -ne $latest) { throw "Release archive version v$packaged does not match v$latest" }

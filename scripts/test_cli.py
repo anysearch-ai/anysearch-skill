@@ -9,10 +9,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
 import zipfile
+from io import BytesIO
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -96,6 +98,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = self.record()
+        if parsed.path == "/update/redirect-manifest.json":
+            self.send_response(302)
+            self.send_header("Location", "http://192.0.2.1:9/evil-manifest.json")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if parsed.path == "/update/redirect-archive.zip":
+            self.send_response(302)
+            self.send_header("Location", "http://192.0.2.1:9/evil-archive.zip")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if parsed.path == "/update/manifest.json":
             self.send_json(200, STATE.release_manifest)
             return
@@ -228,14 +242,35 @@ class QuietThreadingHTTPServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def _find_bash():
+    shell = shutil.which("bash")
+    if os.name == "nt" and (not shell or "system32\\bash.exe" in shell.lower()):
+        git_exe = shutil.which("git")
+        candidates = []
+        if git_exe:
+            candidates.append(Path(git_exe).resolve().parent.parent / "bin" / "bash.exe")
+        candidates.append(Path(r"C:\Program Files\Git\bin\bash.exe"))
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+    return shell
+
+
 def runtimes(selected, scripts_dir=SCRIPTS):
     found = {
         "python": [sys.executable, str(scripts_dir / "anysearch_cli.py")],
     }
     if shutil.which("node"):
         found["node"] = ["node", str(scripts_dir / "anysearch_cli.js")]
-    shell = shutil.which("bash")
-    if shell and shutil.which("jq") and shutil.which("curl"):
+    shell = _find_bash()
+    has_curl = bool(shutil.which("curl"))
+    if not has_curl and os.name == "nt" and shell:
+        git_root = Path(shell).resolve().parent.parent
+        has_curl = (
+            (git_root / "mingw64" / "bin" / "curl.exe").is_file()
+            or (git_root / "usr" / "bin" / "curl.exe").is_file()
+        )
+    if shell and shutil.which("jq") and has_curl:
         found["bash"] = [shell, str(scripts_dir / "anysearch_cli.sh")]
     powershell = shutil.which("pwsh") or shutil.which("powershell")
     if powershell:
@@ -458,20 +493,74 @@ def test_update(name, base_url, work_root):
     )
 
 
+def build_tar_polyglot(valid_zip_bytes=b""):
+    """Build a TAR containing traversal/symlink entries with trailing ZIP EOCD or full ZIP."""
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as archive:
+        payload = b"pwned"
+        escape_info = tarfile.TarInfo("../polyglot_escape.txt")
+        escape_info.size = len(payload)
+        archive.addfile(escape_info, BytesIO(payload))
+        link_info = tarfile.TarInfo("polyglot_link")
+        link_info.type = tarfile.SYMTYPE
+        link_info.linkname = "../evil"
+        archive.addfile(link_info)
+    suffix = valid_zip_bytes if valid_zip_bytes else (b"PK\x05\x06" + b"\x00" * 18)
+    return buf.getvalue() + suffix
+
+
 def test_update_rejects_unsafe(name, base_url, work_root):
-    """Traversal and symlink entries must be rejected before install."""
-    for kind in ("traversal", "symlink"):
-        skill_dir = work_root / f"{name}-unsafe-{kind}"
+    """Traversal, symlinks, empty ZIPs, and TAR+ZIP polyglots must be rejected."""
+    valid_zip = work_root / f"{name}-polyglot-base.zip"
+    build_release_zip(valid_zip, FAKE_RELEASE_VERSION)
+    valid_zip_bytes = valid_zip.read_bytes()
+
+    cases = (
+        "traversal",
+        "symlink",
+        "dir-traversal",
+        "dir-symlink",
+        "drive-relative",
+        "backslash-traversal",
+        "empty-zip",
+        "tar-empty-eocd-polyglot",
+        "tar-full-zip-polyglot",
+    )
+    for kind in cases:
+        skill_dir = work_root / f"{name}-unsafe-{kind}" / "pkg"
         copy_skill(skill_dir)
         release_zip = work_root / f"{name}-unsafe-{kind}.zip"
         if kind == "traversal":
             build_release_zip(release_zip, FAKE_RELEASE_VERSION, extra_entries={"../evil.txt": b"escaped"})
-        else:
+        elif kind == "symlink":
             build_release_zip(
                 release_zip,
                 FAKE_RELEASE_VERSION,
                 symlink_entries={f"anysearch-skill-{FAKE_RELEASE_VERSION}/scripts/link": "../../evil"},
             )
+        elif kind == "dir-traversal":
+            build_release_zip(release_zip, FAKE_RELEASE_VERSION)
+            with zipfile.ZipFile(release_zip, "a") as archive:
+                info = zipfile.ZipInfo("../evil_dir/")
+                info.create_system = 3
+                info.external_attr = 0o040755 << 16
+                archive.writestr(info, b"")
+        elif kind == "dir-symlink":
+            build_release_zip(
+                release_zip,
+                FAKE_RELEASE_VERSION,
+                symlink_entries={f"anysearch-skill-{FAKE_RELEASE_VERSION}/evil_dir_link/": "../../evil_dir"},
+            )
+        elif kind == "drive-relative":
+            build_release_zip(release_zip, FAKE_RELEASE_VERSION, extra_entries={"C:evil.txt": b"drive"})
+        elif kind == "backslash-traversal":
+            build_release_zip(release_zip, FAKE_RELEASE_VERSION, extra_entries={r"..\evil_bs.txt": b"bs"})
+        elif kind == "empty-zip":
+            release_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        elif kind == "tar-empty-eocd-polyglot":
+            release_zip.write_bytes(build_tar_polyglot())
+        elif kind == "tar-full-zip-polyglot":
+            release_zip.write_bytes(build_tar_polyglot(valid_zip_bytes))
         STATE.reset()
         STATE.release_zip = release_zip.read_bytes()
         STATE.release_manifest = {
@@ -492,6 +581,161 @@ def test_update_rejects_unsafe(name, base_url, work_root):
             f"{name}: symlink entry was installed",
             result,
         )
+        require(
+            not (skill_dir.parent / "polyglot_escape.txt").exists()
+            and not (skill_dir.parent / "evil_dir").exists()
+            and not (skill_dir.parent / "evil.txt").exists(),
+            f"{name}: {kind} escaped destination directory",
+            result,
+        )
+
+
+def test_update_rejects_http_downgrade(name, base_url, work_root):
+    """302 redirects to non-loopback plain HTTP must be rejected on every hop."""
+    for kind, manifest_path, archive_path in (
+        ("manifest-downgrade", "/update/redirect-manifest.json", "/update/release.zip"),
+        ("archive-downgrade", "/update/manifest.json", "/update/redirect-archive.zip"),
+    ):
+        skill_dir = work_root / f"{name}-{kind}"
+        copy_skill(skill_dir)
+        STATE.reset()
+        STATE.release_manifest = {
+            "version": FAKE_RELEASE_VERSION,
+            "archive_url": f"{base_url}{archive_path}",
+            "min_supported": "8.0.0",
+            "release_url": "https://example.com/releases/9.9.9",
+        }
+        env = {"ANYSEARCH_SKILL_RELEASE_URL": f"{base_url}{manifest_path}"}
+        env_clean = {"ANYSEARCH_SKILL_UPDATE_INSECURE": "0", **env}
+        command = runtimes(name, skill_dir / "scripts")[name]
+        result = run(command, ["update", "--json"], base_url, env_clean, skill_dir)
+        require(result.returncode != 0, f"{name}: {kind} was not rejected", result)
+        combined = (result.stdout + "\n" + result.stderr).lower()
+        require("non-https" in combined, f"{name}: {kind} did not report non-HTTPS refusal", result)
+
+
+def test_bash_no_python_busybox_unzip_fail_closed(base_url, work_root):
+    """When Python is absent and unzip -Z fails (BusyBox), Bash must fail closed."""
+    skill_dir = work_root / "bash-busybox-fail-closed"
+    copy_skill(skill_dir)
+    release_zip = work_root / "bash-busybox-release.zip"
+    build_release_zip(release_zip, FAKE_RELEASE_VERSION)
+    STATE.reset()
+    STATE.release_zip = release_zip.read_bytes()
+    STATE.release_manifest = {
+        "version": FAKE_RELEASE_VERSION,
+        "archive_url": f"{base_url}/update/release.zip",
+        "min_supported": "8.0.0",
+        "release_url": "https://example.com/releases/9.9.9",
+    }
+
+    shim_dir = work_root / "bash-shims"
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    for py_name in ("python3", "python"):
+        shim = shim_dir / py_name
+        shim.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8", newline="\n")
+        os.chmod(shim, 0o755)
+    unzip_shim = shim_dir / "unzip"
+    unzip_shim.write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = "-tqq" ]; then exit 0; fi\n'
+        'if [ "$1" = "-Z" ]; then exit 1; fi\n'
+        'exit 1\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    os.chmod(unzip_shim, 0o755)
+
+    bash_exe = runtimes("bash", skill_dir / "scripts")["bash"][0]
+    shim_path = str(shim_dir)
+    if bash_exe and os.name == "nt":
+        conv = subprocess.run([bash_exe, "-c", 'cygpath -u "$1"', "_", str(shim_dir)], capture_output=True, text=True)
+        if conv.returncode == 0 and conv.stdout.strip():
+            shim_path = conv.stdout.strip()
+    env = {
+        "ANYSEARCH_SKILL_RELEASE_URL": f"{base_url}/update/manifest.json",
+        "ANYSEARCH_SKILL_UPDATE_INSECURE": "1",
+    }
+    cli_path = str(skill_dir / "scripts" / "anysearch_cli.sh")
+    if bash_exe and os.name == "nt":
+        conv_cli = subprocess.run([bash_exe, "-c", 'cygpath -u "$1"', "_", cli_path], capture_output=True, text=True)
+        if conv_cli.returncode == 0 and conv_cli.stdout.strip():
+            cli_path = conv_cli.stdout.strip()
+    wrapped_command = [
+        bash_exe,
+        "-c",
+        'PATH="$1:$PATH" export PATH; exec "$BASH" "$2" update --json',
+        "_",
+        shim_path,
+        cli_path,
+    ]
+    result = run(wrapped_command, [], base_url, env, skill_dir)
+    require(result.returncode != 0, "bash: BusyBox unzip -Z failure was not fail-closed", result)
+    payload = json.loads(result.stdout.strip())
+    require(payload.get("ok") is False, "bash: BusyBox failure did not return ok=false", result)
+    require("fail-closed" in result.stderr.lower(), "bash: BusyBox failure missing fail-closed message", result)
+
+
+def test_crlf_self_heal_and_build_release(work_root):
+    """generate.py must detect CRLF drift, heal back to LF, and let build_release.py pass."""
+    repo_copy = work_root / "crlf-repo"
+    copy_skill(repo_copy)
+    targets = (
+        "scripts/anysearch_cli.py",
+        "scripts/anysearch_cli.js",
+        "scripts/anysearch_cli.ps1",
+        "scripts/anysearch_cli.sh",
+        "SHA256SUMS.txt",
+        "README.md",
+        "README_zh.md",
+    )
+    for rel in targets:
+        p = repo_copy / rel
+        lf_text = p.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        p.write_bytes(lf_text.replace(b"\n", b"\r\n"))
+
+    check_dirty = subprocess.run(
+        [sys.executable, str(repo_copy / "scripts" / "generate.py"), "--check"],
+        cwd=repo_copy,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    require(
+        check_dirty.returncode != 0 and "CHANGED:" in check_dirty.stdout,
+        "generate.py --check failed to detect CRLF drift",
+        check_dirty,
+    )
+
+    heal = subprocess.run(
+        [sys.executable, str(repo_copy / "scripts" / "generate.py")],
+        cwd=repo_copy,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    require(heal.returncode == 0, "generate.py failed to heal CRLF files", heal)
+    for rel in targets:
+        require(b"\r" not in (repo_copy / rel).read_bytes(), f"{rel} still contains CR after generate.py")
+
+    check_clean = subprocess.run(
+        [sys.executable, str(repo_copy / "scripts" / "generate.py"), "--check"],
+        cwd=repo_copy,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    require(check_clean.returncode == 0, "generate.py --check failed after LF heal", check_clean)
+
+    dist_dir = work_root / "crlf-dist"
+    build = subprocess.run(
+        [sys.executable, str(repo_copy / "scripts" / "build_release.py"), "--out", str(dist_dir)],
+        cwd=repo_copy,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    require(build.returncode == 0, "build_release.py failed after LF heal", build)
 
 
 def test_publish_retry():
@@ -815,12 +1059,21 @@ def main():
     work_root = Path(tempfile.mkdtemp(prefix="anysearch-update-tests-"))
     failures = []
     try:
+        try:
+            test_crlf_self_heal_and_build_release(work_root)
+            print("PASS crlf-self-heal-and-build-release")
+        except Exception as error:
+            failures.append(("crlf-self-heal-and-build-release", error))
+            print(f"FAIL crlf-self-heal-and-build-release: {error}", file=sys.stderr)
         for name, command in selected.items():
             try:
                 test_runtime(name, command, base_url)
                 test_client_metadata_and_ua(name, command, base_url, work_root)
                 test_update(name, base_url, work_root)
                 test_update_rejects_unsafe(name, base_url, work_root)
+                test_update_rejects_http_downgrade(name, base_url, work_root)
+                if name == "bash":
+                    test_bash_no_python_busybox_unzip_fail_closed(base_url, work_root)
                 print(f"PASS {name}")
             except Exception as error:
                 failures.append((name, error))

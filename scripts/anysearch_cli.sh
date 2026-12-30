@@ -769,10 +769,88 @@ _update_hint() {
 _update_require_url() {
   local url="$1"
   [[ "$url" == https://* ]] && return 0
-  if [[ "$url" == http://* ]] && { [[ "${ANYSEARCH_SKILL_UPDATE_INSECURE:-}" == "1" ]] || [[ "$url" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:|/) ]]; }; then
+  if [[ "$url" == http://* ]] && { [[ "${ANYSEARCH_SKILL_UPDATE_INSECURE:-}" == "1" ]] || [[ "$url" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:|/|$) ]]; }; then
     return 0
   fi
   echo "Update failed: Refusing non-HTTPS download URL: $url" >&2
+  return 1
+}
+
+_update_resolve_redirect_url() {
+  local base="$1"
+  local loc="$2"
+  if [[ "$loc" =~ ^[A-Za-z][A-Za-z0-9+.-]*: ]]; then
+    printf '%s' "$loc"
+    return 0
+  fi
+  local scheme="${base%%:*}"
+  local rest="${base#*://}"
+  local authority="${rest%%/*}"
+  authority="${authority%%\?*}"
+  authority="${authority%%#*}"
+  if [[ "$loc" == //* ]]; then
+    printf '%s:%s' "$scheme" "$loc"
+    return 0
+  fi
+  if [[ "$loc" == /* ]]; then
+    printf '%s://%s%s' "$scheme" "$authority" "$loc"
+    return 0
+  fi
+  local base_no_q="${base%%\?*}"
+  base_no_q="${base_no_q%%#*}"
+  if [[ "$base_no_q" == "$scheme://$authority" ]]; then
+    printf '%s://%s/%s' "$scheme" "$authority" "$loc"
+  else
+    printf '%s/%s' "${base_no_q%/*}" "$loc"
+  fi
+}
+
+_update_curl_get() {
+  local url="$1"
+  local timeout="${2:-10}"
+  local out_file="$3"
+  local current="$url"
+  local hdr_file http_code location hop
+  hdr_file=$(mktemp "${TMPDIR:-/tmp}/anysearch-hdr.XXXXXX") || return 1
+  for hop in 0 1 2 3 4 5; do
+    if ! _update_require_url "$current"; then
+      rm -f -- "$hdr_file"
+      return 1
+    fi
+    if ! http_code=$(curl -sS -D "$hdr_file" -o "$out_file" -w '%{http_code}' \
+      -H "User-Agent: anysearch-skill-updater" \
+      -H "X-Anysearch-Client: $CLIENT_HEADER" \
+      --max-time "$timeout" "$current"); then
+      rm -f -- "$hdr_file"
+      return 1
+    fi
+    case "$http_code" in
+      301|302|303|307|308)
+        location=$(awk 'tolower($0) ~ /^location:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); loc=$0 } END { print loc }' "$hdr_file")
+        if [[ -z "$location" ]]; then
+          echo "Update failed: redirect without Location header (HTTP $http_code)" >&2
+          rm -f -- "$hdr_file"
+          return 1
+        fi
+        if (( hop >= 5 )); then
+          echo "Update failed: too many redirects while fetching $url" >&2
+          rm -f -- "$hdr_file"
+          return 1
+        fi
+        current=$(_update_resolve_redirect_url "$current" "$location")
+        ;;
+      2[0-9][0-9])
+        rm -f -- "$hdr_file"
+        return 0
+        ;;
+      *)
+        echo "Update failed: HTTP $http_code for $current" >&2
+        rm -f -- "$hdr_file"
+        return 1
+        ;;
+    esac
+  done
+  rm -f -- "$hdr_file"
   return 1
 }
 
@@ -809,12 +887,15 @@ _update_is_allowed() {
 _update_fetch_manifest() {
   local url="$1"
   local timeout="${2:-10}"
-  local body
-  _update_require_url "$url" || return 1
-  body=$(curl -fsSL --max-time "$timeout" "$url") || {
+  local tmp_body body
+  tmp_body=$(mktemp "${TMPDIR:-/tmp}/anysearch-manifest.XXXXXX") || return 1
+  if ! _update_curl_get "$url" "$timeout" "$tmp_body"; then
+    rm -f -- "$tmp_body"
     echo "Update failed: could not fetch the release manifest" >&2
     return 1
-  }
+  fi
+  body=$(cat "$tmp_body")
+  rm -f -- "$tmp_body"
   UPDATE_MANIFEST_VERSION=$(printf '%s' "$body" | jq -r '.version // empty' | tr -d '\r')
   UPDATE_MANIFEST_ARCHIVE=$(printf '%s' "$body" | jq -r '.archive_url // empty' | tr -d '\r')
   UPDATE_MANIFEST_SHA256=$(printf '%s' "$body" | jq -r '.sha256 // empty' | tr -d '\r')
@@ -937,98 +1018,148 @@ _update_verify_checksums() {
   return 0
 }
 
-_update_validate_zip() {
+_update_zip_magic() {
   local archive="$1"
+  local magic
+  magic=$(od -An -tx1 -N4 "$archive" 2>/dev/null | tr -d ' \t\r\n')
+  [[ "$magic" == "504b0304" ]]
+}
+
+_update_find_python() {
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
+    printf '%s' "python3"
+    return 0
+  fi
+  if command -v python >/dev/null 2>&1 && python -c "import zipfile" >/dev/null 2>&1; then
+    printf '%s' "python"
+    return 0
+  fi
+  return 1
+}
+
+_update_validate_and_extract_zip() {
+  local archive="$1"
+  local destination="$2"
   local py=""
   local archive_arg="$archive"
-  local name
-  if command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
-    py=python3
-  elif command -v python >/dev/null 2>&1 && python -c "import zipfile" >/dev/null 2>&1; then
-    py=python
+  local dest_arg="$destination"
+  local raw_names raw_detail rc name entry_count=0
+
+  if ! _update_zip_magic "$archive"; then
+    echo "Update failed: release archive is not a valid ZIP" >&2
+    return 1
   fi
-  if [[ -n "$py" ]]; then
+  mkdir -p -- "$destination"
+
+  if py=$(_update_find_python); then
     if command -v cygpath >/dev/null 2>&1; then
       archive_arg="$(cygpath -m "$archive")"
+      dest_arg="$(cygpath -m "$destination")"
     fi
-    "$py" - "$archive_arg" <<'PY'
+    "$py" - "$archive_arg" "$dest_arg" <<'PY'
+import os
+import re
+import shutil
 import stat
 import sys
 import zipfile
 
-with zipfile.ZipFile(sys.argv[1]) as bundle:
-    for info in bundle.infolist():
-        name = info.filename.replace("\\", "/")
+archive_path, dest_path = sys.argv[1], sys.argv[2]
+with open(archive_path, "rb") as raw_handle:
+    if raw_handle.read(4) != b"PK\x03\x04":
+        raise SystemExit("release archive is not a valid ZIP")
+
+dest_root = os.path.abspath(dest_path)
+dest_prefix = dest_root + os.sep
+extracted_files = 0
+with zipfile.ZipFile(archive_path) as bundle:
+    infos = bundle.infolist()
+    if not infos:
+        raise SystemExit("release archive is empty")
+    if min(info.header_offset for info in infos) != 0:
+        raise SystemExit("release archive does not start with a valid ZIP entry")
+    for info in infos:
+        raw_name = info.filename
+        if "\x00" in raw_name:
+            raise SystemExit(f"unsafe path in release archive: {raw_name!r}")
+        name = raw_name.replace("\\", "/")
         if (
-            not name
+            not name.strip()
             or name.startswith("/")
-            or (len(name) > 1 and name[1] == ":" and name[0].isalpha())
+            or re.match(r"^[A-Za-z]:", name)
             or ".." in name.split("/")
         ):
-            raise SystemExit(f"unsafe path in release archive: {info.filename}")
+            raise SystemExit(f"unsafe path in release archive: {raw_name}")
         mode = (info.external_attr >> 16) & 0xFFFF
-        if stat.S_ISLNK(mode):
-            raise SystemExit(f"release archive contains a symlink: {info.filename}")
+        file_type = stat.S_IFMT(mode)
+        if file_type == stat.S_IFLNK:
+            raise SystemExit(f"release archive contains a symlink: {raw_name}")
+        if file_type != 0 and file_type not in (stat.S_IFREG, stat.S_IFDIR):
+            raise SystemExit(f"release archive contains an unsupported file type: {raw_name}")
+        if info.is_dir() or name.endswith("/"):
+            continue
+        parts = [part for part in name.split("/") if part and part != "."]
+        if not parts:
+            raise SystemExit(f"unsafe path in release archive: {raw_name}")
+        target = os.path.abspath(os.path.join(dest_root, *parts))
+        if not target.startswith(dest_prefix):
+            raise SystemExit(f"unsafe path in release archive: {raw_name}")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with bundle.open(info) as source, open(target, "wb") as handle:
+            shutil.copyfileobj(source, handle)
+        permissions = mode & 0o777
+        if permissions:
+            os.chmod(target, permissions)
+        extracted_files += 1
+if extracted_files == 0:
+    raise SystemExit("release archive contains no files")
 PY
     return $?
   fi
-  if command -v unzip >/dev/null 2>&1; then
-    while IFS= read -r name; do
-      name="${name//\\//}"
-      if [[ -z "$name" || "$name" == /* || "$name" == [A-Za-z]:* || "/$name/" == *"/../"* ]]; then
-        echo "Update failed: unsafe path in release archive: $name" >&2
-        return 1
-      fi
-    done < <(unzip -Z -1 "$archive" 2>/dev/null | tr -d '\r')
-    if unzip -Z -l "$archive" 2>/dev/null | awk 'substr($0,1,1)=="l" {found=1} END {exit found?0:1}'; then
-      echo "Update failed: release archive contains a symlink" >&2
-      return 1
-    fi
-    return 0
-  fi
-  if command -v tar >/dev/null 2>&1; then
-    while IFS= read -r name; do
-      name="${name//\\//}"
-      if [[ -z "$name" || "$name" == /* || "$name" == [A-Za-z]:* || "/$name/" == *"/../"* ]]; then
-        echo "Update failed: unsafe path in release archive: $name" >&2
-        return 1
-      fi
-    done < <(tar -tf "$archive" 2>/dev/null | tr -d '\r')
-    if tar -tvf "$archive" 2>/dev/null | awk 'substr($0,1,1)=="l" {found=1} END {exit found?0:1}'; then
-      echo "Update failed: release archive contains a symlink" >&2
-      return 1
-    fi
-    return 0
-  fi
-  echo "Update failed: cannot inspect the release archive" >&2
-  return 1
-}
 
-_update_extract_zip() {
-  local archive="$1"
-  local destination="$2"
-  mkdir -p -- "$destination"
-  if command -v unzip >/dev/null 2>&1; then
-    if unzip -q "$archive" -d "$destination"; then
-      return 0
+  if ! command -v unzip >/dev/null 2>&1; then
+    echo "Update failed: cannot inspect or extract the release archive (need python or Info-ZIP unzip)" >&2
+    return 1
+  fi
+  if ! unzip -tqq "$archive" >/dev/null 2>&1; then
+    echo "Update failed: invalid ZIP archive" >&2
+    return 1
+  fi
+  raw_names=$(unzip -Z -1 "$archive" 2>/dev/null)
+  rc=$?
+  if (( rc != 0 )) || [[ -z "$raw_names" ]]; then
+    echo "Update failed: cannot list release archive entries (fail-closed)" >&2
+    return 1
+  fi
+  raw_detail=$(unzip -Z -l "$archive" 2>/dev/null)
+  rc=$?
+  if (( rc != 0 )) || [[ -z "$raw_detail" ]]; then
+    echo "Update failed: cannot inspect release archive modes (fail-closed)" >&2
+    return 1
+  fi
+  while IFS= read -r name || [[ -n "$name" ]]; do
+    name="${name%$'\r'}"
+    name="${name//\\//}"
+    if [[ -z "$name" || "$name" == /* || "$name" == [A-Za-z]:* || "/$name/" == *"/../"* ]]; then
+      echo "Update failed: unsafe path in release archive: $name" >&2
+      return 1
     fi
+    entry_count=$((entry_count + 1))
+  done <<< "$raw_names"
+  if (( entry_count == 0 )); then
+    echo "Update failed: release archive is empty" >&2
+    return 1
+  fi
+  if printf '%s\n' "$raw_detail" | awk 'substr($0,1,1) ~ /^[lpcbs]$/ {found=1} END {exit found?0:1}'; then
+    echo "Update failed: release archive contains a symlink or special file" >&2
+    return 1
+  fi
+  if ! unzip -q "$archive" -d "$destination"; then
     rm -rf -- "$destination"
-    mkdir -p -- "$destination"
+    echo "Update failed: could not extract the release archive with unzip" >&2
+    return 1
   fi
-  if command -v tar >/dev/null 2>&1; then
-    if tar -xf "$archive" -C "$destination" 2>/dev/null; then
-      return 0
-    fi
-    rm -rf -- "$destination"
-    mkdir -p -- "$destination"
-  fi
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -m zipfile -e "$archive" "$destination" && return 0
-  elif command -v python >/dev/null 2>&1; then
-    python -m zipfile -e "$archive" "$destination" && return 0
-  fi
-  echo "Update failed: could not extract the release archive (need unzip, tar, or python)" >&2
-  return 1
+  return 0
 }
 
 _update_find_root() {
@@ -1076,11 +1207,10 @@ _update_download() {
   local url="$1"
   local destination="$2"
   local actual
-  _update_require_url "$url" || return 1
-  curl -fsSL --max-time 120 -o "$destination" "$url" || {
+  if ! _update_curl_get "$url" 120 "$destination"; then
     echo "Update failed: download failed" >&2
     return 1
-  }
+  fi
   if [[ -n "$RELEASE_SHA256" ]]; then
     actual=$(_update_sha256 "$destination") || return 1
     [[ "$actual" == "$RELEASE_SHA256" ]] || {
@@ -1286,16 +1416,9 @@ _cmd_update() {
     rm -rf -- "$workdir"
     return 1
   fi
-  if ! _update_validate_zip "$archive"; then
+  if ! _update_validate_and_extract_zip "$archive" "$extracted"; then
     if (( as_json )); then
-      jq -n --arg error "release archive validation failed" '{ok:false,command:"update",error:$error}'
-    fi
-    rm -rf -- "$workdir"
-    return 1
-  fi
-  if ! _update_extract_zip "$archive" "$extracted"; then
-    if (( as_json )); then
-      jq -n --arg error "could not extract the release archive" '{ok:false,command:"update",error:$error}'
+      jq -n --arg error "release archive validation or extraction failed" '{ok:false,command:"update",error:$error}'
     fi
     rm -rf -- "$workdir"
     return 1

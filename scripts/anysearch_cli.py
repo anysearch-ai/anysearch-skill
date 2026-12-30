@@ -683,14 +683,41 @@ def _require_download_url(url):
     raise ValueError(f"Refusing non-HTTPS download URL: {url}")
 
 
+def _http_get_follow(url, *, timeout, stream=False, max_redirects=5):
+    current = url
+    headers = {
+        "User-Agent": "anysearch-skill-updater",
+        "X-Anysearch-Client": CLIENT_HEADER,
+    }
+    for hop in range(max_redirects + 1):
+        _require_download_url(current)
+        response = requests.get(
+            current,
+            timeout=timeout,
+            stream=stream,
+            allow_redirects=False,
+            headers=headers,
+        )
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location", "")
+            response.close()
+            if not location:
+                raise ValueError(f"Redirect without Location header from {current} (HTTP {response.status_code})")
+            if hop >= max_redirects:
+                raise ValueError(f"Too many redirects while fetching {url}")
+            current = urllib.parse.urljoin(current, location)
+            continue
+        return response
+    raise ValueError(f"Too many redirects while fetching {url}")
+
+
 def _fetch_json(url, timeout=10):
-    _require_download_url(url)
-    response = requests.get(url, timeout=timeout)
-    response.raise_for_status()
-    try:
-        payload = response.json()
-    except ValueError:
-        raise ValueError(f"Invalid JSON from {url}") from None
+    with _http_get_follow(url, timeout=timeout, stream=False) as response:
+        response.raise_for_status()
+        try:
+            payload = response.json()
+        except ValueError:
+            raise ValueError(f"Invalid JSON from {url}") from None
     if not isinstance(payload, dict):
         raise ValueError(f"Invalid release manifest from {url}")
     return payload
@@ -755,8 +782,7 @@ def _resolve_release(target_version=""):
 
 
 def _download_release(release, destination):
-    _require_download_url(release["archive_url"])
-    with requests.get(release["archive_url"], stream=True, timeout=120) as response:
+    with _http_get_follow(release["archive_url"], timeout=120, stream=True) as response:
         if response.status_code != 200:
             raise ValueError(f"Download failed (HTTP {response.status_code})")
         with open(destination, "wb") as handle:
@@ -772,17 +798,48 @@ def _download_release(release, destination):
             raise ValueError("Downloaded archive checksum does not match the release manifest")
 
 
+def _validate_archive_entry_name(raw_name):
+    if "\x00" in raw_name:
+        raise ValueError(f"Unsafe path in release archive: {raw_name!r}")
+    name = raw_name.replace("\\", "/")
+    if (
+        not name.strip()
+        or name.startswith("/")
+        or re.match(r"^[A-Za-z]:", name)
+        or ".." in name.split("/")
+    ):
+        raise ValueError(f"Unsafe path in release archive: {raw_name}")
+    return name
+
+
 def _extract_release(archive, destination):
+    with open(archive, "rb") as raw_handle:
+        if raw_handle.read(4) != b"PK\x03\x04":
+            raise ValueError("Release archive is not a valid ZIP")
+    dest_root = os.path.abspath(destination)
+    dest_prefix = dest_root + os.sep
+    extracted_files = 0
     with zipfile.ZipFile(archive) as bundle:
-        for info in bundle.infolist():
-            if info.is_dir():
-                continue
+        infos = bundle.infolist()
+        if not infos:
+            raise ValueError("Release archive is empty")
+        if min(info.header_offset for info in infos) != 0:
+            raise ValueError("Release archive does not start with a valid ZIP entry")
+        for info in infos:
+            name = _validate_archive_entry_name(info.filename)
             mode = (info.external_attr >> 16) & 0xFFFF
-            if stat.S_ISLNK(mode):
+            file_type = stat.S_IFMT(mode)
+            if file_type == stat.S_IFLNK:
                 raise ValueError(f"Release archive contains a symlink: {info.filename}")
-            normalized = os.path.normpath(info.filename)
-            target = os.path.abspath(os.path.join(destination, normalized))
-            if os.path.isabs(normalized) or normalized == ".." or not target.startswith(os.path.abspath(destination) + os.sep):
+            if file_type != 0 and file_type not in (stat.S_IFREG, stat.S_IFDIR):
+                raise ValueError(f"Release archive contains an unsupported file type: {info.filename}")
+            if info.is_dir() or name.endswith("/"):
+                continue
+            parts = [part for part in name.split("/") if part and part != "."]
+            if not parts:
+                raise ValueError(f"Unsafe path in release archive: {info.filename}")
+            target = os.path.abspath(os.path.join(dest_root, *parts))
+            if not target.startswith(dest_prefix):
                 raise ValueError(f"Unsafe path in release archive: {info.filename}")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with bundle.open(info) as source, open(target, "wb") as handle:
@@ -790,6 +847,9 @@ def _extract_release(archive, destination):
             permissions = mode & 0o777
             if permissions:
                 os.chmod(target, permissions)
+            extracted_files += 1
+    if extracted_files == 0:
+        raise ValueError("Release archive contains no files")
 
 
 def _find_release_root(extracted):

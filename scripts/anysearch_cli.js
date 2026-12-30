@@ -7,7 +7,7 @@ const http = require("http");
 const https = require("https");
 const os = require("os");
 const crypto = require("crypto");
-const { execFileSync } = require("child_process");
+const zlib = require("zlib");
 
 process.stdout.setDefaultEncoding && process.stdout.setDefaultEncoding("utf-8");
 
@@ -623,7 +623,7 @@ function requireDownloadUrl(raw) {
   }
   if (parsed.protocol === "https:") return;
   const insecure = (process.env.ANYSEARCH_SKILL_UPDATE_INSECURE || "").trim() === "1";
-  if (parsed.protocol === "http:" && (insecure || ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname))) return;
+  if (parsed.protocol === "http:" && (insecure || ["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsed.hostname))) return;
   throw new Error(`Refusing non-HTTPS download URL: ${raw}`);
 }
 
@@ -633,6 +633,12 @@ function httpGet(url, options = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     function attempt(current, redirectsLeft) {
+      try {
+        requireDownloadUrl(current);
+      } catch (error) {
+        reject(error);
+        return;
+      }
       let urlObj;
       try {
         urlObj = new URL(current);
@@ -648,17 +654,28 @@ function httpGet(url, options = {}) {
         },
       }, (res) => {
         const location = res.headers.location || "";
-        if (res.statusCode >= 300 && res.statusCode < 400 && location) {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
           res.resume();
           if (!followRedirects) {
             resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.alloc(0) });
+            return;
+          }
+          if (!location) {
+            reject(new Error(`Redirect without Location header from ${current} (HTTP ${res.statusCode})`));
             return;
           }
           if (redirectsLeft <= 0) {
             reject(new Error(`Too many redirects while fetching ${url}`));
             return;
           }
-          attempt(new URL(location, current).toString(), redirectsLeft - 1);
+          let nextUrl;
+          try {
+            nextUrl = new URL(location, current).toString();
+          } catch (_) {
+            reject(new Error(`Invalid redirect Location from ${current}: ${location}`));
+            return;
+          }
+          attempt(nextUrl, redirectsLeft - 1);
           return;
         }
         const chunks = [];
@@ -760,79 +777,193 @@ async function downloadRelease(release, destination) {
   }
 }
 
-function zipEntries(zipPath) {
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let j = 0; j < 8; j += 1) {
+      c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Bytes(buf) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xFF] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+function parseZipArchive(zipPath) {
   const data = fs.readFileSync(zipPath);
-  if (data.length < 22) throw new Error("Release archive is not a valid ZIP");
+  if (data.length < 22 || data.readUInt32LE(0) !== 0x04034b50) {
+    throw new Error("Release archive is not a valid ZIP");
+  }
   const min = Math.max(0, data.length - 22 - 0xFFFF);
   let eocd = -1;
   for (let offset = data.length - 22; offset >= min; offset -= 1) {
     if (data.readUInt32LE(offset) === 0x06054b50) { eocd = offset; break; }
   }
   if (eocd < 0) throw new Error("Release archive is not a valid ZIP");
+  const diskNo = data.readUInt16LE(eocd + 4);
+  const cdDiskNo = data.readUInt16LE(eocd + 6);
+  const countOnDisk = data.readUInt16LE(eocd + 8);
   const count = data.readUInt16LE(eocd + 10);
+  const cdSize = data.readUInt32LE(eocd + 12);
   const cdOffset = data.readUInt32LE(eocd + 16);
-  if (count === 0xFFFF || cdOffset === 0xFFFFFFFF) {
+  const commentLen = data.readUInt16LE(eocd + 20);
+  if (eocd + 22 + commentLen !== data.length) {
+    throw new Error("Release archive has trailing data after EOCD");
+  }
+  if (diskNo !== 0 || cdDiskNo !== 0 || countOnDisk !== count) {
+    throw new Error("Multi-disk ZIP release archives are not supported");
+  }
+  if (count === 0xFFFF || cdSize === 0xFFFFFFFF || cdOffset === 0xFFFFFFFF) {
     throw new Error("ZIP64 release archives are not supported");
   }
+  if (count === 0) {
+    throw new Error("Release archive is empty");
+  }
+  if (cdOffset + cdSize > eocd) {
+    throw new Error("Release archive has an invalid central directory");
+  }
   let offset = cdOffset;
+  let minLocalOffset = data.length;
   const entries = [];
   for (let index = 0; index < count; index += 1) {
-    if (offset + 46 > data.length || data.readUInt32LE(offset) !== 0x02014b50) {
+    if (offset + 46 > cdOffset + cdSize || data.readUInt32LE(offset) !== 0x02014b50) {
       throw new Error("Release archive has an invalid central directory");
     }
     const flags = data.readUInt16LE(offset + 8);
+    const method = data.readUInt16LE(offset + 10);
+    const crc32 = data.readUInt32LE(offset + 16);
+    const compressedSize = data.readUInt32LE(offset + 20);
+    const uncompressedSize = data.readUInt32LE(offset + 24);
     const nameLength = data.readUInt16LE(offset + 28);
     const extraLength = data.readUInt16LE(offset + 30);
     const commentLength = data.readUInt16LE(offset + 32);
     const externalAttributes = data.readUInt32LE(offset + 38);
+    const localHeaderOffset = data.readUInt32LE(offset + 42);
     const nameStart = offset + 46;
     const nameEnd = nameStart + nameLength;
-    if (nameEnd > data.length) throw new Error("Release archive has an invalid file name");
-    const name = data.subarray(nameStart, nameEnd).toString((flags & 0x800) ? "utf8" : "latin1");
-    entries.push({ name, externalAttributes });
+    if (nameEnd + extraLength + commentLength > cdOffset + cdSize) {
+      throw new Error("Release archive has an invalid central directory entry");
+    }
+    if (flags & 1) {
+      throw new Error("Encrypted release archives are not supported");
+    }
+    if (
+      compressedSize === 0xFFFFFFFF ||
+      uncompressedSize === 0xFFFFFFFF ||
+      localHeaderOffset === 0xFFFFFFFF
+    ) {
+      throw new Error("ZIP64 release archives are not supported");
+    }
+    const name = data.slice(nameStart, nameEnd).toString((flags & 0x800) ? "utf8" : "latin1");
+    if (localHeaderOffset < minLocalOffset) minLocalOffset = localHeaderOffset;
+    entries.push({
+      name,
+      method,
+      crc32,
+      compressedSize,
+      uncompressedSize,
+      externalAttributes,
+      localHeaderOffset,
+    });
     offset = nameEnd + extraLength + commentLength;
   }
-  return entries;
+  if (offset !== cdOffset + cdSize) {
+    throw new Error("Release archive central directory size mismatch");
+  }
+  if (minLocalOffset !== 0) {
+    throw new Error("Release archive does not start with a valid ZIP entry");
+  }
+  return { data, cdOffset, entries };
 }
 
-function validateZipArchive(zipPath) {
-  for (const entry of zipEntries(zipPath)) {
-    const name = String(entry.name || "").replace(/\\/g, "/");
-    if (!name || name.startsWith("/") || /^[A-Za-z]:/.test(name) || name.includes("\0")) {
-      throw new Error(`Unsafe path in release archive: ${entry.name}`);
-    }
-    if (name.split("/").includes("..")) {
-      throw new Error(`Unsafe path in release archive: ${entry.name}`);
-    }
-    const mode = (entry.externalAttributes >>> 16) & 0xF000;
-    if (mode === 0xA000) {
-      throw new Error(`Release archive contains a symlink: ${entry.name}`);
-    }
+function validateZipEntryName(rawName) {
+  if (typeof rawName !== "string" || rawName.indexOf("\0") !== -1) {
+    throw new Error(`Unsafe path in release archive: ${rawName}`);
   }
+  const name = rawName.replace(/\\/g, "/");
+  if (!name.trim() || name.startsWith("/") || /^[A-Za-z]:/.test(name)) {
+    throw new Error(`Unsafe path in release archive: ${rawName}`);
+  }
+  if (name.split("/").includes("..")) {
+    throw new Error(`Unsafe path in release archive: ${rawName}`);
+  }
+  return name;
 }
 
 function extractZip(zipPath, destination) {
-  const quote = (value) => `'${value.replace(/'/g, "''")}'`;
-  const attempts = process.platform === "win32"
-    ? [
-        ["tar", ["-xf", zipPath, "-C", destination]],
-        ["powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-          `Expand-Archive -LiteralPath ${quote(zipPath)} -DestinationPath ${quote(destination)} -Force`]],
-      ]
-    : [
-        ["unzip", ["-q", zipPath, "-d", destination]],
-        ["tar", ["-xf", zipPath, "-C", destination]],
-      ];
-  const errors = [];
-  for (const [command, args] of attempts) {
-    try {
-      execFileSync(command, args, { stdio: "ignore", windowsHide: true });
-      return;
-    } catch (error) {
-      errors.push(`${command}: ${String(error.message).split("\n")[0]}`);
+  const { data, cdOffset, entries } = parseZipArchive(zipPath);
+  const validated = entries.map((entry) => {
+    const name = validateZipEntryName(entry.name);
+    const unixMode = (entry.externalAttributes >>> 16) & 0xFFFF;
+    const fileType = unixMode & 0xF000;
+    if (fileType === 0xA000) {
+      throw new Error(`Release archive contains a symlink: ${entry.name}`);
     }
+    if (fileType !== 0 && fileType !== 0x8000 && fileType !== 0x4000) {
+      throw new Error(`Release archive contains an unsupported file type: ${entry.name}`);
+    }
+    return { entry, name, unixMode, fileType };
+  });
+
+  const destRoot = path.resolve(destination);
+  const destPrefix = destRoot + path.sep;
+  let extractedFiles = 0;
+  for (const item of validated) {
+    const { entry, name, unixMode, fileType } = item;
+    if (name.endsWith("/") || fileType === 0x4000) continue;
+    const lfh = entry.localHeaderOffset;
+    if (lfh + 30 > cdOffset || data.readUInt32LE(lfh) !== 0x04034b50) {
+      throw new Error(`Release archive has an invalid local file header for ${entry.name}`);
+    }
+    const localNameLen = data.readUInt16LE(lfh + 26);
+    const localExtraLen = data.readUInt16LE(lfh + 28);
+    const dataStart = lfh + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + entry.compressedSize;
+    if (dataEnd > cdOffset) {
+      throw new Error(`Release archive entry exceeds archive bounds: ${entry.name}`);
+    }
+    const compressed = data.slice(dataStart, dataEnd);
+    let content;
+    if (entry.method === 0) {
+      content = compressed;
+    } else if (entry.method === 8) {
+      content = zlib.inflateRawSync(compressed);
+    } else {
+      throw new Error(`Unsupported ZIP compression method (${entry.method}) for ${entry.name}`);
+    }
+    if (content.length !== entry.uncompressedSize) {
+      throw new Error(`Release archive entry size mismatch for ${entry.name}`);
+    }
+    if (crc32Bytes(content) !== entry.crc32) {
+      throw new Error(`Release archive entry CRC mismatch for ${entry.name}`);
+    }
+    const parts = name.split("/").filter((part) => part && part !== ".");
+    if (!parts.length) {
+      throw new Error(`Unsafe path in release archive: ${entry.name}`);
+    }
+    const target = path.resolve(destRoot, parts.join(path.sep));
+    if (!target.startsWith(destPrefix)) {
+      throw new Error(`Unsafe path in release archive: ${entry.name}`);
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+    const permissions = unixMode & 0o777;
+    if (permissions) {
+      try { fs.chmodSync(target, permissions); } catch (_) { /* optional on Windows */ }
+    }
+    extractedFiles += 1;
   }
-  throw new Error(`Could not extract the release archive (${errors.join("; ")})`);
+  if (!extractedFiles) {
+    throw new Error("Release archive contains no files");
+  }
 }
 
 function findReleaseRoot(extracted) {
@@ -1046,7 +1177,6 @@ async function cmdUpdate(opts) {
   try {
     const archive = path.join(workdir, "release.zip");
     await downloadRelease(release, archive);
-    validateZipArchive(archive);
     const extracted = path.join(workdir, "release");
     fs.mkdirSync(extracted);
     extractZip(archive, extracted);
