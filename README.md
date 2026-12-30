@@ -10,7 +10,7 @@ Unified real-time search engine skill and cross-platform CLI (Python, Node.js, P
 
 ## Choose an Entry Point by Task
 
-Each task below maps to a standalone walkthrough in [`docs/use-cases/`](./docs/use-cases/) backed by real call records and raw request/response logs (`docs/use-cases/evidence/`):
+Each task below maps to a standalone walkthrough in [`docs/use-cases/`](./docs/use-cases/) backed by real call excerpts (with full raw logs under `docs/use-cases/evidence/` for coding cases):
 
 | Task & Walkthrough | Recommended Flow | Verified Delivery |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ unzip anysearch-skill.zip
 
 # 2. Move into your agent's skills directory and rename to "anysearch"
 # Claude Code:     ~/.claude/skills/anysearch
-# OpenCode:        ~/.opencode/skills/anysearch  (or ~/.config/opencode/skills/anysearch)
+# OpenCode:        ~/.config/opencode/skills/anysearch  (or ~/.opencode/skills/anysearch)
 # Cursor/Windsurf: <project>/.skills/anysearch
 # Shared / Codex:  ~/.agents/skills/anysearch
 # OpenClaw:        openclaw skills install anysearch (~/.openclaw/skills/anysearch)
@@ -54,7 +54,7 @@ mkdir -p ~/.claude/skills
 mv anysearch-skill-4.0.1 ~/.claude/skills/anysearch
 
 # 3. Verify SHA-256 checksums & run offline CLI self-test
-(cd ~/.claude/skills/anysearch && sha256sum -c SHA256SUMS.txt)
+(cd ~/.claude/skills/anysearch && sha256sum -c SHA256SUMS.txt)   # macOS fallback: shasum -a 256 -c SHA256SUMS.txt
 python3 ~/.claude/skills/anysearch/scripts/anysearch_cli.py doc
 
 # 4. Optional: run a live search check (works anonymously or with an API key)
@@ -85,7 +85,7 @@ Full detection fallback rules are specified in [SKILL.md](./SKILL.md).
 
 Keyless anonymous access works immediately with lower per-IP daily quota and rate limits. To unlock higher Free, Student/Developer, Pro, or Enterprise quotas:
 
-1. Create an API key in the [AnySearch Console](https://anysearch.com/console/api-keys) (see live quotas and QPS tiers at [Pricing](https://www.anysearch.com/pricing) and [Usage & Rate Limits](https://www.anysearch.com/docs/usage-and-rate-limits)).
+1. Create an API key in the [AnySearch Console](https://www.anysearch.com/console/api-keys) (see live quotas and QPS tiers at [Pricing](https://www.anysearch.com/pricing) and [Usage & Rate Limits](https://www.anysearch.com/docs/usage-and-rate-limits)).
 2. Configure `ANYSEARCH_API_KEY` via `.env` in `<skill_dir>` or your environment:
 
 ```bash

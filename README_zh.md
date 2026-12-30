@@ -10,7 +10,7 @@
 
 ## 按任务选择实战入口
 
-下表每个场景均对应 [`docs/use-cases/`](./docs/use-cases/) 下的独立实测文档，包含完整调用链路、边界说明及原始请求/响应日志（`docs/use-cases/evidence/`）：
+下表每个场景均对应 [`docs/use-cases/`](./docs/use-cases/) 下的独立实测文档，包含完整调用链路与脱敏调用摘录（代码检索场景附 `docs/use-cases/evidence/` 原始报文）：
 
 | 任务场景与实测文档 | 推荐调用流程 | 已验证交付结果 |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ unzip anysearch-skill.zip
 
 # 2. 移动到对应智能体的 skills 目录并重命名为 "anysearch"
 # Claude Code:     ~/.claude/skills/anysearch
-# OpenCode:        ~/.opencode/skills/anysearch （部分环境为 ~/.config/opencode/skills/anysearch）
+# OpenCode:        ~/.config/opencode/skills/anysearch （部分环境为 ~/.opencode/skills/anysearch）
 # Cursor/Windsurf: <project>/.skills/anysearch
 # 共享目录 / Codex: ~/.agents/skills/anysearch
 # OpenClaw:        openclaw skills install anysearch (~/.openclaw/skills/anysearch)
@@ -54,7 +54,7 @@ mkdir -p ~/.claude/skills
 mv anysearch-skill-4.0.1 ~/.claude/skills/anysearch
 
 # 3. 校验 SHA-256 完整性并执行本地离线自检
-(cd ~/.claude/skills/anysearch && sha256sum -c SHA256SUMS.txt)
+(cd ~/.claude/skills/anysearch && sha256sum -c SHA256SUMS.txt)   # macOS 可用：shasum -a 256 -c SHA256SUMS.txt
 python3 ~/.claude/skills/anysearch/scripts/anysearch_cli.py doc
 
 # 4. 可选：执行一次真实联网搜索验证（匿名或带 Key 均可）
@@ -85,7 +85,7 @@ python3 ~/.claude/skills/anysearch/scripts/anysearch_cli.py search "hello world"
 
 不配置 Key 时可直接走按 IP 限流的匿名试用模式。如需获取更高的 Free、学生/开发者、Pro 或企业版配额与并发上限：
 
-1. 前往 [AnySearch 控制台](https://anysearch.com/console/api-keys) 免费创建 API Key（各档位实时配额与 QPS 规则详见 [套餐定价](https://www.anysearch.com/pricing) 与 [用量与速率限制](https://www.anysearch.com/docs/usage-and-rate-limits)）。
+1. 前往 [AnySearch 控制台](https://www.anysearch.com/console/api-keys) 免费创建 API Key（各档位实时配额与 QPS 规则详见 [套餐定价](https://www.anysearch.com/pricing) 与 [用量与速率限制](https://www.anysearch.com/docs/usage-and-rate-limits)）。
 2. 在 `<skill_dir>` 下创建 `.env` 文件或直接配置系统环境变量：
 
 ```bash
