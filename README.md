@@ -47,12 +47,12 @@ Below is the shortest path validated on a pinned version. Detailed manual steps,
 
 ```bash
 # 1. Download and unzip a pinned version from the official source
-curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
-# GitHub mirror: https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
+# GitHub mirror: https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.1.zip
 unzip anysearch-skill.zip
 
 # 2. Place it in the agent skill directory (OpenCode shown here)
-mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
+mv anysearch-skill-4.0.1 ~/.opencode/skills/anysearch
 
 # 3. Local self-test (use whichever runtime is available)
 python3 <skill_dir>/scripts/anysearch_cli.py doc
@@ -77,25 +77,25 @@ Or download and install manually (Linux/macOS/Git Bash):
 
 ```bash
 # This README recommends a pinned version from the official source.
-# Replace 4.0.0 with the latest release shown at:
+# Replace 4.0.1 with the latest release shown at:
 # https://cdn.anysearch.com/anysearch-skill/latest.json
-curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+curl -L -o anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
 # GitHub mirror:
-# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.0.zip
-# or: wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.0.zip
+# curl -L -o anysearch-skill.zip https://github.com/anysearch-ai/anysearch-skill/archive/refs/tags/v4.0.1.zip
+# or: wget -O anysearch-skill.zip https://cdn.anysearch.com/anysearch-skill/anysearch-skill-4.0.1.zip
 # The official doc uses an unpinned latest package: .../archive/refs/heads/main.zip
 # (it unpacks to anysearch-skill-main)
 
-# Unzip — creates a directory named anysearch-skill-<ref>, e.g. anysearch-skill-4.0.0
+# Unzip — creates a directory named anysearch-skill-<ref>, e.g. anysearch-skill-4.0.1
 unzip anysearch-skill.zip
 
 # Move it to your agent's skill directory, renaming it to "anysearch".
 # Adjust the source directory name to match the ref you downloaded.
-# Claude Code:     mv anysearch-skill-4.0.0 ~/.claude/skills/anysearch
-# OpenCode:        mv anysearch-skill-4.0.0 ~/.opencode/skills/anysearch
-# Cursor/Windsurf: mv anysearch-skill-4.0.0 <project>/.skills/anysearch
-# Generic:         mv anysearch-skill-4.0.0 <your_agent_skill_dir>/anysearch
-# Shared agents:   mv anysearch-skill-4.0.0 ~/.agents/skills/anysearch
+# Claude Code:     mv anysearch-skill-4.0.1 ~/.claude/skills/anysearch
+# OpenCode:        mv anysearch-skill-4.0.1 ~/.opencode/skills/anysearch
+# Cursor/Windsurf: mv anysearch-skill-4.0.1 <project>/.skills/anysearch
+# Generic:         mv anysearch-skill-4.0.1 <your_agent_skill_dir>/anysearch
+# Shared agents:   mv anysearch-skill-4.0.1 ~/.agents/skills/anysearch
 # OpenClaw:        openclaw skills install anysearch   # directory is ~/.openclaw/skills/anysearch
 ```
 
@@ -113,14 +113,14 @@ unzip anysearch-skill.zip
 
 ## API Key Configuration
 
-An API key is **optional but strongly recommended**. Without a key, you can still use all search/extraction features via anonymous access, just with **lower rate limits and quota**.
+An API key is **optional but strongly recommended**. Without a key, you can still use all search and extraction features via anonymous access, just with **lower rate limits and quota**. Sign up for an API key to use the account plans below:
 
-| Dimension              | Anonymous (Free)      | API key (Pro)                          | API key (Enterprise)                   |
-| ---------------------- | --------------------- | -------------------------------------- | -------------------------------------- |
-| Available capabilities | All search/extraction | All search/extraction                  | All search/extraction                  |
-| Rate limit             | Up to 10 QPS          | Up to 20 QPS                           | Enterprise-grade rate limit            |
-| Quota                  | 1,000 calls per day   | Credits never expire and stack         | Custom API call quota                  |
-| Invalid/expired key    | —                     | Returns 401/403, no anonymous fallback | Returns 401/403, no anonymous fallback |
+| Dimension              | Free                                   | Pro                                    | Enterprise                             |
+| ---------------------- | -------------------------------------- | -------------------------------------- | -------------------------------------- |
+| Available capabilities | All search/extraction                  | All search/extraction                  | All search/extraction                  |
+| Rate limit             | Up to 10 QPS                           | Up to 20 QPS                           | Enterprise-grade rate limit            |
+| Quota                  | 1,000 calls per day                    | Credits never expire and stack         | Custom API call quota                  |
+| Invalid/expired key    | Returns 401/403, no anonymous fallback | Returns 401/403, no anonymous fallback | Returns 401/403, no anonymous fallback |
 
 ### Get an API Key
 
@@ -1246,13 +1246,17 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 ├── requirements-release.txt     # CDN publishing dependency (boto3)
 ├── docs/
 │   ├── self-update.md           # Self-update contract for the four CLIs
-│   └── use-cases/               # Six task case pages
+│   └── use-cases/               # Nine task case pages + evidence
+│       ├── agent-github-implementation.md
+│       ├── api-sdk-lookup.md
 │       ├── coding-research.md
 │       ├── vertical-search.md
 │       ├── parallel-research.md
 │       ├── source-backed-report.md
 │       ├── chinese-english-search.md
-│       └── company-research.md
+│       ├── company-research.md
+│       ├── locate-repo-config.md
+│       └── evidence/            # Evidence excerpts (k03/k04/k05/k06)
 ├── examples/                    # Sanitized request/response samples
 │   ├── README.md
 │   ├── search.md
@@ -1291,4 +1295,4 @@ anysearch/                       # renamed from anysearch-skill on install (see 
 | ------------------------------------------------------------------- | -------------------------------------------- |
 | [anysearch-skill](https://github.com/anysearch-ai/anysearch-skill)  | This repo: agent skill and cross-platform CLI |
 | [anysearch-mcp-server](https://github.com/anysearch-ai/anysearch-mcp-server) | Hosted MCP service and tool contract     |
-| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh)     | Development and ops tooling                  |
+| [anysearch-dsh](https://github.com/anysearch-team/anysearch-dsh)     | DeepSeek Harness web search and fetch plugin |

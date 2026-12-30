@@ -6,9 +6,11 @@ import hashlib
 import io
 import json
 import os
+import platform
 import queue
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -53,7 +55,7 @@ _load_env()
 
 
 # BEGIN GENERATED:CONSTANTS
-CLIENT_HEADER = "skill/4.0.0"
+CLIENT_HEADER = "skill/4.0.1"
 API_BASE_URL = os.environ.get("ANYSEARCH_API_BASE_URL", "https://api.anysearch.com").rstrip("/")
 SKILL_MANIFEST_URL = "https://cdn.anysearch.com/anysearch-skill/latest.json"
 AVAILABLE_DOMAINS = [
@@ -65,10 +67,14 @@ AVAILABLE_DOMAINS = [
 
 
 def _build_headers(api_key: str) -> dict:
+    agent_slug, user_agent = _get_client_metadata()
     headers = {
         "Content-Type": "application/json",
+        "User-Agent": user_agent,
         "X-Anysearch-Client": CLIENT_HEADER,
     }
+    if agent_slug:
+        headers["X-Anysearch-Agent"] = agent_slug
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     return headers
@@ -161,7 +167,7 @@ def _format_search_response(envelope: dict) -> str:
         if result.get("url"):
             lines.append(f"- **URL**: {result['url']}")
         published_at = result.get("published_at")
-        if published_at:
+        if published_at and str(published_at).strip().lower() != "unknown":
             lines.append(f"- **Published**: {published_at}")
         description = result.get("content") or result.get("snippet")
         if description:
@@ -515,6 +521,90 @@ def cmd_batch_search(args):
     print("\n".join(output))
 
 
+SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _match_agent_path(path_value: str) -> str:
+    normalized = path_value.replace("\\", "/").lower().rstrip("/") + "/"
+    rules = {
+        "/.claude/": "claude-code", "/.config/opencode/": "opencode",
+        "/.gemini/antigravity/": "antigravity", "/.gemini/config/": "antigravity",
+        "/.gemini/": "gemini-cli", "/.codeium/windsurf/": "windsurf", "/.roo/": "roo-code",
+    }
+    for slug in (
+        "opencode", "cursor", "codex", "antigravity", "vscode", "copilot", "cline",
+        "openclaw", "hermes", "omp", "windsurf", "workbuddy", "zed", "trae", "kiro", "dsh",
+    ):
+        rules[f"/.{slug}/"] = slug
+    best = (-1, -1, "")
+    for marker, slug in rules.items():
+        pos = normalized.rfind(marker)
+        if pos >= 0:
+            candidate = (pos + len(marker), len(marker), slug)
+            if candidate[:2] > best[:2]:
+                best = candidate
+    return best[2]
+
+
+def _resolve_agent() -> str:
+    candidates = [os.path.abspath(SKILL_DIR)]
+    try:
+        resolved = os.path.realpath(SKILL_DIR)
+        if resolved not in candidates:
+            candidates.append(resolved)
+    except OSError:
+        pass
+    for candidate in candidates:
+        slug = _match_agent_path(candidate)
+        if slug:
+            return slug
+    return ""
+
+
+def _normalized_os_arch():
+    raw_os = platform.system().lower()
+    if raw_os == "windows" or raw_os.startswith(("mingw", "msys", "cygwin")):
+        os_name = "windows"
+    elif raw_os == "darwin":
+        os_name = "darwin"
+    elif raw_os == "linux":
+        os_name = "linux"
+    else:
+        os_name = "other"
+
+    raw_arch = platform.machine().lower()
+    if raw_arch in ("x86_64", "amd64", "x64"):
+        arch = "amd64"
+    elif raw_arch in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif raw_arch in ("i386", "i686", "x86"):
+        arch = "x86"
+    else:
+        arch = raw_arch or "unknown"
+    return os_name, arch
+
+
+def _build_user_agent() -> str:
+    version = CLIENT_HEADER.split("/", 1)[-1]
+    runtime = f"python/{sys.version_info.major}.{sys.version_info.minor}"
+    os_name, arch = _normalized_os_arch()
+    return f"anysearch-skill/{version} ({runtime}; {os_name}; {arch})"
+
+
+_CLIENT_METADATA_CACHE = None
+_CLIENT_METADATA_LOCK = threading.Lock()
+
+
+def _get_client_metadata():
+    global _CLIENT_METADATA_CACHE
+    if _CLIENT_METADATA_CACHE is not None:
+        return _CLIENT_METADATA_CACHE
+    with _CLIENT_METADATA_LOCK:
+        if _CLIENT_METADATA_CACHE is None:
+            _CLIENT_METADATA_CACHE = (_resolve_agent(), _build_user_agent())
+        return _CLIENT_METADATA_CACHE
+
+
 # --- Self-update ---------------------------------------------------------
 # Contract shared by all four CLIs (see docs/self-update.md):
 #   update --check          read-only; exit 5 when a newer release exists
@@ -523,11 +613,24 @@ def cmd_batch_search(args):
 #   update --force          reinstall even when already current
 # Local state that must survive an update: .env, runtime.conf.
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_UPDATE_REPO = "anysearch-ai/anysearch-skill"
 UPDATE_BACKUP_DIR = ".update-backup"
 UPDATE_PROTECTED_FILES = {".env", "runtime.conf"}
 UPDATE_PROTECTED_DIRS = {".git", ".update-backup", "__pycache__", ".idea"}
+UPDATE_ALLOWED_FILES = {
+    "SKILL.md",
+    "SHA256SUMS.txt",
+    "requirements.txt",
+    ".env.example",
+    "LICENSE",
+    "NOTICE",
+    "scripts/anysearch_cli.py",
+    "scripts/anysearch_cli.js",
+    "scripts/anysearch_cli.ps1",
+    "scripts/anysearch_cli.sh",
+    "scripts/shared/constants.json",
+    "scripts/shared/doc_spec.md",
+}
 UPDATE_EXIT_AVAILABLE = 5
 
 
@@ -580,14 +683,41 @@ def _require_download_url(url):
     raise ValueError(f"Refusing non-HTTPS download URL: {url}")
 
 
+def _http_get_follow(url, *, timeout, stream=False, max_redirects=5):
+    current = url
+    headers = {
+        "User-Agent": "anysearch-skill-updater",
+        "X-Anysearch-Client": CLIENT_HEADER,
+    }
+    for hop in range(max_redirects + 1):
+        _require_download_url(current)
+        response = requests.get(
+            current,
+            timeout=timeout,
+            stream=stream,
+            allow_redirects=False,
+            headers=headers,
+        )
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location", "")
+            response.close()
+            if not location:
+                raise ValueError(f"Redirect without Location header from {current} (HTTP {response.status_code})")
+            if hop >= max_redirects:
+                raise ValueError(f"Too many redirects while fetching {url}")
+            current = urllib.parse.urljoin(current, location)
+            continue
+        return response
+    raise ValueError(f"Too many redirects while fetching {url}")
+
+
 def _fetch_json(url, timeout=10):
-    _require_download_url(url)
-    response = requests.get(url, timeout=timeout)
-    response.raise_for_status()
-    try:
-        payload = response.json()
-    except ValueError:
-        raise ValueError(f"Invalid JSON from {url}") from None
+    with _http_get_follow(url, timeout=timeout, stream=False) as response:
+        response.raise_for_status()
+        try:
+            payload = response.json()
+        except ValueError:
+            raise ValueError(f"Invalid JSON from {url}") from None
     if not isinstance(payload, dict):
         raise ValueError(f"Invalid release manifest from {url}")
     return payload
@@ -652,8 +782,7 @@ def _resolve_release(target_version=""):
 
 
 def _download_release(release, destination):
-    _require_download_url(release["archive_url"])
-    with requests.get(release["archive_url"], stream=True, timeout=120) as response:
+    with _http_get_follow(release["archive_url"], timeout=120, stream=True) as response:
         if response.status_code != 200:
             raise ValueError(f"Download failed (HTTP {response.status_code})")
         with open(destination, "wb") as handle:
@@ -669,21 +798,58 @@ def _download_release(release, destination):
             raise ValueError("Downloaded archive checksum does not match the release manifest")
 
 
+def _validate_archive_entry_name(raw_name):
+    if "\x00" in raw_name:
+        raise ValueError(f"Unsafe path in release archive: {raw_name!r}")
+    name = raw_name.replace("\\", "/")
+    if (
+        not name.strip()
+        or name.startswith("/")
+        or re.match(r"^[A-Za-z]:", name)
+        or ".." in name.split("/")
+    ):
+        raise ValueError(f"Unsafe path in release archive: {raw_name}")
+    return name
+
+
 def _extract_release(archive, destination):
+    with open(archive, "rb") as raw_handle:
+        if raw_handle.read(4) != b"PK\x03\x04":
+            raise ValueError("Release archive is not a valid ZIP")
+    dest_root = os.path.abspath(destination)
+    dest_prefix = dest_root + os.sep
+    extracted_files = 0
     with zipfile.ZipFile(archive) as bundle:
-        for info in bundle.infolist():
-            if info.is_dir():
+        infos = bundle.infolist()
+        if not infos:
+            raise ValueError("Release archive is empty")
+        if min(info.header_offset for info in infos) != 0:
+            raise ValueError("Release archive does not start with a valid ZIP entry")
+        for info in infos:
+            name = _validate_archive_entry_name(info.filename)
+            mode = (info.external_attr >> 16) & 0xFFFF
+            file_type = stat.S_IFMT(mode)
+            if file_type == stat.S_IFLNK:
+                raise ValueError(f"Release archive contains a symlink: {info.filename}")
+            if file_type != 0 and file_type not in (stat.S_IFREG, stat.S_IFDIR):
+                raise ValueError(f"Release archive contains an unsupported file type: {info.filename}")
+            if info.is_dir() or name.endswith("/"):
                 continue
-            normalized = os.path.normpath(info.filename)
-            target = os.path.abspath(os.path.join(destination, normalized))
-            if os.path.isabs(normalized) or normalized == ".." or not target.startswith(os.path.abspath(destination) + os.sep):
+            parts = [part for part in name.split("/") if part and part != "."]
+            if not parts:
+                raise ValueError(f"Unsafe path in release archive: {info.filename}")
+            target = os.path.abspath(os.path.join(dest_root, *parts))
+            if not target.startswith(dest_prefix):
                 raise ValueError(f"Unsafe path in release archive: {info.filename}")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with bundle.open(info) as source, open(target, "wb") as handle:
                 shutil.copyfileobj(source, handle)
-            mode = (info.external_attr >> 16) & 0o777
-            if mode:
-                os.chmod(target, mode)
+            permissions = mode & 0o777
+            if permissions:
+                os.chmod(target, permissions)
+            extracted_files += 1
+    if extracted_files == 0:
+        raise ValueError("Release archive contains no files")
 
 
 def _find_release_root(extracted):
@@ -735,6 +901,8 @@ def _release_files(root):
             if relative in UPDATE_PROTECTED_FILES:
                 continue
             if relative.split("/", 1)[0] in UPDATE_PROTECTED_DIRS:
+                continue
+            if relative not in UPDATE_ALLOWED_FILES:
                 continue
             yield relative
 

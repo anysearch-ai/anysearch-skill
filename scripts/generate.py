@@ -38,10 +38,10 @@ README_VERSION_PATTERNS = (
     (r"(anysearch-skill-)" + SEMVER, r"\g<1>{version}"),
     # `vX.Y.Z` (backticked hand-off mentions, e.g. "replace `v3.1.1`")
     (r"(`v)" + SEMVER + r"(`)", r"\g<1>{version}\g<2>"),
-    # "Replace vX.Y.Z with the latest tag" (English README)
-    (r"((?:R|r)eplace v)" + SEMVER, r"\g<1>{version}"),
-    # "请将 vX.Y.Z 替换为最新 tag" (Chinese README)
-    (r"((?:请将|将) v)" + SEMVER, r"\g<1>{version}"),
+    # "Replace [v]X.Y.Z with the latest tag/release" (English README)
+    (r"((?:R|r)eplace v?)" + SEMVER, r"\g<1>{version}"),
+    # "请将 [v]X.Y.Z 替换为最新 tag" (Chinese README)
+    (r"((?:请将|将) v?)" + SEMVER, r"\g<1>{version}"),
 )
 
 # --- Marker format per language ---
@@ -79,7 +79,7 @@ def load_constants():
 def load_skill_version():
     """Read and validate the version from the SKILL.md frontmatter."""
     with open(SKILL_PATH, "r", encoding="utf-8") as f:
-        content = f.read()
+        content = f.read().replace("\r\n", "\n").replace("\r", "\n")
 
     parts = content.split("---", 2)
     if len(parts) < 3 or parts[0].strip():
@@ -101,7 +101,7 @@ def bump_skill_version(version):
         raise ValueError(f"Invalid version: {version}")
 
     with open(SKILL_PATH, "r", encoding="utf-8") as f:
-        content = f.read()
+        content = f.read().replace("\r\n", "\n").replace("\r", "\n")
 
     parts = content.split("---", 2)
     if len(parts) < 3 or parts[0].strip():
@@ -270,7 +270,7 @@ def generate_script(script_path, constants):
         raise ValueError(f"Unsupported extension: {ext}")
 
     with open(script_path, "r", encoding="utf-8") as f:
-        content = f.read()
+        content = f.read().replace("\r\n", "\n").replace("\r", "\n")
 
     constants_text = render_constants(ext, constants)
     content = replace_marker_section(content, ext, "CONSTANTS", constants_text)
@@ -282,11 +282,12 @@ def generate_script(script_path, constants):
 
 
 def sync_file(path, label, new_content, check_only):
-    """Write new_content if it differs, or report drift in check mode."""
-    with open(path, "r", encoding="utf-8") as f:
-        old_content = f.read()
+    """Write new_content as LF bytes if it differs, or report drift in check mode."""
+    expected_bytes = new_content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+    with open(path, "rb") as f:
+        old_bytes = f.read()
 
-    if new_content == old_content:
+    if expected_bytes == old_bytes:
         print(f"OK: {label}")
         return False
 
@@ -294,10 +295,9 @@ def sync_file(path, label, new_content, check_only):
         print(f"CHANGED: {label} (run generate.py to update)")
         return True
 
-    # Keep Bash runnable from Windows worktrees with core.autocrlf=true.
-    # The repository also pins *.sh to LF in .gitattributes.
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(new_content)
+    # Keep generated files strictly LF even on Windows checkouts with core.autocrlf=true.
+    with open(path, "wb") as f:
+        f.write(expected_bytes)
     print(f"Generated: {label}")
     return True
 
@@ -347,7 +347,11 @@ def main():
         readme_path = os.path.join(ROOT_DIR, readme_name)
         try:
             with open(readme_path, "r", encoding="utf-8") as f:
-                readme_content = render_readme(f.read(), version, readme_name)
+                readme_content = render_readme(
+                    f.read().replace("\r\n", "\n").replace("\r", "\n"),
+                    version,
+                    readme_name,
+                )
             changed = sync_file(readme_path, readme_name, readme_content, args.check) or changed
         except Exception as e:
             print(f"ERROR in {readme_name}: {e}", file=sys.stderr)
